@@ -185,6 +185,7 @@ data class AllowanceItem(
 @JsonClass(generateAdapter = true)
 data class SalaryConfig(
   val baseSalary: Long = 10_000_000L,
+  val skillAllowance: Long = 0L,
   val attendanceBonus: Long = 500_000L,
   val mealAllowance: Long = 730_000L,
   val transportAllowance: Long = 300_000L,
@@ -275,6 +276,7 @@ data class PayslipResult(
   val monthKey: MonthKey,
   val standardWorkDays: Int,
   val hourlyRate: Double,
+  val otHourlyRate: Double = hourlyRate,
   val dailyRate: Double,
   val lines: List<PayslipLineItem>,
   val totalBaseAndAllowance: Long,

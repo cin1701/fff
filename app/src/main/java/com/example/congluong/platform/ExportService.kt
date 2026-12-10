@@ -235,12 +235,13 @@ object ExportService {
     // Header banner
     canvas.drawText("PHIẾU LƯƠNG CÁ NHÂN — ${payslip.monthKey.displayLabel().uppercase()}", margin, y, titlePaint)
     y += 18f
-    canvas.drawText(
-      "Công chuẩn: ${payslip.standardWorkDays} ngày · Đơn giá giờ: ${Formatters.formatVnd(payslip.hourlyRate.toLong())}",
-      margin,
-      y,
-      subPaint,
-    )
+    val rateLine =
+      if (payslip.otHourlyRate > payslip.hourlyRate) {
+        "Công chuẩn: ${payslip.standardWorkDays} ngày · Lương giờ: ${Formatters.formatVnd(payslip.hourlyRate.toLong())} · Tăng ca: ${Formatters.formatVnd(payslip.otHourlyRate.toLong())}/h"
+      } else {
+        "Công chuẩn: ${payslip.standardWorkDays} ngày · Đơn giá giờ: ${Formatters.formatVnd(payslip.hourlyRate.toLong())}"
+      }
+    canvas.drawText(rateLine, margin, y, subPaint)
     y += 12f
     canvas.drawLine(margin, y, width - margin, y, linePaint)
     y += 20f

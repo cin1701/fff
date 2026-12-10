@@ -58,6 +58,7 @@ import com.example.congluong.ui.components.GlassTokens
 import com.example.congluong.ui.components.StatusBadge
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoTabularStyle
+import kotlin.math.roundToLong
 
 @Composable
 fun PayslipScreen(
@@ -83,7 +84,12 @@ fun PayslipScreen(
       monthLabel = payslip.monthKey.displayLabel(),
       onPreviousMonth = onPreviousMonth,
       onNextMonth = onNextMonth,
-      metricLabel = "Chuẩn ${payslip.standardWorkDays} công · ${Formatters.formatVnd(payslip.hourlyRate.toLong())}/h",
+      metricLabel =
+        if (payslip.otHourlyRate > payslip.hourlyRate) {
+          "Chuẩn ${payslip.standardWorkDays} công · OT ${Formatters.formatVnd(payslip.otHourlyRate.roundToLong())}/h"
+        } else {
+          "Chuẩn ${payslip.standardWorkDays} công · ${Formatters.formatVnd(payslip.hourlyRate.roundToLong())}/h"
+        },
     )
 
     LazyColumn(

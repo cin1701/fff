@@ -1,8 +1,5 @@
 package com.example.congluong.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,14 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,21 +32,21 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,8 +61,8 @@ import com.example.ui.theme.MonoTabularStyle
 
 object GlassTokens {
   val ScreenHorizontalPadding = 16.dp
-  val CardRadius = 20.dp
-  val RowRadius = 14.dp
+  val CardRadius = 16.dp
+  val RowRadius = 12.dp
   val SectionGap = 12.dp
 }
 
@@ -87,12 +84,8 @@ fun GlassAtmosphereBackground(
   content: @Composable BoxScope.() -> Unit,
 ) {
   val sem = LocalSemanticColors.current
-  val gradient =
-    Brush.verticalGradient(
-      colors = listOf(sem.canvasTop, sem.canvasMiddle, sem.canvasBottom)
-    )
   Box(
-    modifier = modifier.fillMaxSize().background(gradient),
+    modifier = modifier.fillMaxSize().background(sem.canvasMiddle),
     content = content,
   )
 }
@@ -119,7 +112,7 @@ fun GlassCard(
     shape = shape,
     color = bg,
     border = BorderStroke(1.dp, border),
-    shadowElevation = if (elevated) 6.dp else 1.dp,
+    shadowElevation = 0.dp,
     tonalElevation = 0.dp,
   ) {
     content()
@@ -127,8 +120,7 @@ fun GlassCard(
 }
 
 /**
- * Unified frosted header used consistently across all 4 tabs so typography, height,
- * horizontal padding, and action controls match identically.
+ * Clean solid top header used consistently across all 4 tabs.
  */
 @Composable
 fun FrostedScreenHeader(
@@ -139,6 +131,7 @@ fun FrostedScreenHeader(
   onPreviousMonth: (() -> Unit)? = null,
   onNextMonth: (() -> Unit)? = null,
   metricLabel: String? = null,
+  leadingAction: (@Composable () -> Unit)? = null,
   actions: @Composable RowScope.() -> Unit = {},
 ) {
   val sem = LocalSemanticColors.current
@@ -160,21 +153,29 @@ fun FrostedScreenHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = sem.subtleText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (leadingAction != null) {
+            leadingAction()
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = title,
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = subtitle,
+              style = MaterialTheme.typography.labelSmall,
+              color = sem.subtleText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -190,7 +191,7 @@ fun FrostedScreenHeader(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(GlassTokens.RowRadius),
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)),
           ) {
@@ -246,83 +247,42 @@ fun FloatingGlassBottomNav(
   modifier: Modifier = Modifier,
 ) {
   val sem = LocalSemanticColors.current
-  Box(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .navigationBarsPadding()
-        .padding(horizontal = GlassTokens.ScreenHorizontalPadding, vertical = 10.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Surface(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .shadow(
-            elevation = 14.dp,
-            shape = RoundedCornerShape(26.dp),
-            ambientColor = Color.Black.copy(alpha = 0.14f),
-            spotColor = Color.Black.copy(alpha = 0.16f),
-          ),
-      shape = RoundedCornerShape(26.dp),
-      color = sem.glassSurfaceElevated,
-      border = BorderStroke(1.dp, sem.glassBorder),
+  Column(modifier = modifier.fillMaxWidth()) {
+    HorizontalDivider(color = sem.dividerLine, thickness = 1.dp)
+    NavigationBar(
+      containerColor = sem.glassSurfaceElevated,
+      tonalElevation = 0.dp,
+      windowInsets = WindowInsets.navigationBars,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        AppTab.entries.forEach { tab ->
-          val selected = tab == selectedTab
-          val pillColor by
-            animateColorAsState(
-              targetValue =
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                else Color.Transparent,
-              animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-              label = "pillColor",
-            )
-          val contentColor by
-            animateColorAsState(
-              targetValue =
-                if (selected) MaterialTheme.colorScheme.primary
-                else sem.subtleText,
-              animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-              label = "tabColor",
-            )
-
-          Column(
-            modifier =
-              Modifier
-                .weight(1f)
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(20.dp))
-                .background(pillColor)
-                .clickable { onSelectTab(tab) }
-                .padding(vertical = 6.dp, horizontal = 4.dp)
-                .testTag(tab.testTag),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-          ) {
+      AppTab.entries.forEach { tab ->
+        val selected = tab == selectedTab
+        NavigationBarItem(
+          selected = selected,
+          onClick = { onSelectTab(tab) },
+          icon = {
             Icon(
               imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
               contentDescription = tab.label,
-              tint = contentColor,
-              modifier = Modifier.size(22.dp),
             )
-            Spacer(modifier = Modifier.height(2.dp))
+          },
+          label = {
             Text(
               text = tab.label,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-              color = contentColor,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-              fontSize = 11.sp,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             )
-          }
-        }
+          },
+          colors =
+            NavigationBarItemDefaults.colors(
+              selectedIconColor = MaterialTheme.colorScheme.primary,
+              selectedTextColor = MaterialTheme.colorScheme.primary,
+              indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+              unselectedIconColor = sem.subtleText,
+              unselectedTextColor = sem.subtleText,
+            ),
+          modifier = Modifier.testTag(tab.testTag),
+        )
       }
     }
   }

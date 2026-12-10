@@ -165,6 +165,7 @@ object BackupManager {
     val salaryConfig =
       SalaryConfig(
         baseSalary = (salMap["baseSalary"] as? Number)?.toLong() ?: 10_000_000L,
+        skillAllowance = (salMap["skillAllowance"] as? Number)?.toLong() ?: 0L,
         attendanceBonus = (salMap["attendanceBonus"] as? Number)?.toLong() ?: 500_000L,
         mealAllowance = (salMap["mealAllowance"] as? Number)?.toLong() ?: 730_000L,
         transportAllowance = (salMap["transportAllowance"] as? Number)?.toLong() ?: 300_000L,

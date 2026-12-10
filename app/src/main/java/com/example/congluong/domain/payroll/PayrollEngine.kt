@@ -39,6 +39,8 @@ object PayrollEngine {
     val hoursPerDay = salaryConfig.hoursPerDay.coerceAtLeast(1.0)
     val dailyRate = salaryConfig.baseSalary.toDouble() / standardDays
     val hourlyRate = dailyRate / hoursPerDay
+    val otHourlyRate =
+      (salaryConfig.baseSalary + salaryConfig.skillAllowance).toDouble() / standardDays / hoursPerDay
 
     var dayWorkUnits = 0.0
     var nightWorkUnits = 0.0
@@ -91,6 +93,9 @@ object PayrollEngine {
     val ovBase = lineOverride("base_work")
     val computedBasePay = ((totalPaidUnits + (ovBase.extraHours / hoursPerDay)) * dailyRate).roundToLong()
 
+    val ovSkill = lineOverride("skill_allowance")
+    val computedSkill = (salaryConfig.skillAllowance * workRatio).roundToLong()
+
     val ovMeal = lineOverride("meal_allowance")
     val computedMeal = (salaryConfig.mealAllowance * workRatio).roundToLong()
 
@@ -114,6 +119,22 @@ object PayrollEngine {
           extraHours = ovBase.extraHours,
           customAmount = ovBase.customAmount,
           supportsExtraHours = true,
+        ),
+        PayslipLineItem(
+          id = "skill_allowance",
+          group = PayslipGroup.BASE_AND_ALLOWANCE,
+          title = "Phụ cấp tay nghề",
+          subtitle =
+            if (salaryConfig.skillAllowance > 0L) {
+              "Tính vào đơn giá OT (${Formatters.formatNumber(otHourlyRate.roundToLong())} ₫/h)"
+            } else {
+              "Tỷ lệ theo công thực tế · Cộng tính tăng ca"
+            },
+          computedQuantity = workRatio * 100,
+          quantityUnit = "%",
+          computedAmount = computedSkill,
+          extraHours = ovSkill.extraHours,
+          customAmount = ovSkill.customAmount,
         ),
         PayslipLineItem(
           id = "meal_allowance",
@@ -153,35 +174,35 @@ object PayrollEngine {
     // --- GROUP 2: OVERTIME & NIGHT (8 RATE LEVELS) ---
     val ovNightAllow = lineOverride("night_allowance")
     val nightRegularHours = (nightWorkUnits * hoursPerDay) + ovNightAllow.extraHours
-    val computedNightAllow = (nightRegularHours * hourlyRate * salaryConfig.nightAllowanceRate).roundToLong()
+    val computedNightAllow = (nightRegularHours * otHourlyRate * salaryConfig.nightAllowanceRate).roundToLong()
 
     val ovOtWeekdayDay = lineOverride("ot_weekday_day")
     val qtyOtWeekdayDay = dayOtHours + ovOtWeekdayDay.extraHours
-    val computedOtWeekdayDay = (qtyOtWeekdayDay * hourlyRate * salaryConfig.otWeekdayDayRate).roundToLong()
+    val computedOtWeekdayDay = (qtyOtWeekdayDay * otHourlyRate * salaryConfig.otWeekdayDayRate).roundToLong()
 
     val ovOtWeekdayNight = lineOverride("ot_weekday_night")
     val qtyOtWeekdayNight = nightOtHours + ovOtWeekdayNight.extraHours
-    val computedOtWeekdayNight = (qtyOtWeekdayNight * hourlyRate * salaryConfig.otWeekdayNightRate).roundToLong()
+    val computedOtWeekdayNight = (qtyOtWeekdayNight * otHourlyRate * salaryConfig.otWeekdayNightRate).roundToLong()
 
     val ovOtSundayDay = lineOverride("ot_sunday_day")
     val qtyOtSundayDay = daySundayHours + ovOtSundayDay.extraHours
-    val computedOtSundayDay = (qtyOtSundayDay * hourlyRate * salaryConfig.otSundayDayRate).roundToLong()
+    val computedOtSundayDay = (qtyOtSundayDay * otHourlyRate * salaryConfig.otSundayDayRate).roundToLong()
 
     val ovOtSundayNight = lineOverride("ot_sunday_night")
     val qtyOtSundayNight = nightSundayHours + ovOtSundayNight.extraHours
-    val computedOtSundayNight = (qtyOtSundayNight * hourlyRate * salaryConfig.otSundayNightRate).roundToLong()
+    val computedOtSundayNight = (qtyOtSundayNight * otHourlyRate * salaryConfig.otSundayNightRate).roundToLong()
 
     val ovOtHolidayDay = lineOverride("ot_holiday_day")
     val qtyOtHolidayDay = dayHolidayHours + ovOtHolidayDay.extraHours
-    val computedOtHolidayDay = (qtyOtHolidayDay * hourlyRate * salaryConfig.otHolidayDayRate).roundToLong()
+    val computedOtHolidayDay = (qtyOtHolidayDay * otHourlyRate * salaryConfig.otHolidayDayRate).roundToLong()
 
     val ovOtHolidayNight = lineOverride("ot_holiday_night")
     val qtyOtHolidayNight = nightHolidayHours + ovOtHolidayNight.extraHours
-    val computedOtHolidayNight = (qtyOtHolidayNight * hourlyRate * salaryConfig.otHolidayNightRate).roundToLong()
+    val computedOtHolidayNight = (qtyOtHolidayNight * otHourlyRate * salaryConfig.otHolidayNightRate).roundToLong()
 
     val ovOtNightNoOt = lineOverride("ot_night_200")
     val qtyOtNight200 = ovOtNightNoOt.extraHours
-    val computedOtNight200 = (qtyOtNight200 * hourlyRate * 2.00).roundToLong()
+    val computedOtNight200 = (qtyOtNight200 * otHourlyRate * 2.00).roundToLong()
 
     val otLines =
       listOf(
@@ -474,6 +495,7 @@ object PayrollEngine {
       monthKey = monthKey,
       standardWorkDays = standardDays,
       hourlyRate = hourlyRate,
+      otHourlyRate = otHourlyRate,
       dailyRate = dailyRate,
       lines = baseLines + otLines + otherLines + deductionLines,
       totalBaseAndAllowance = totalBaseAndAllowance,

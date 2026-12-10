@@ -148,4 +148,37 @@ class CongLuongEngineTest {
     val badRes = BackupManager.validateAndMigrate("""{"attendance":{"bad-date":{"workUnits":1}}}""")
     assertTrue(badRes is BackupValidationResult.Invalid)
   }
+
+  @Test
+  fun payrollEngine_includesSkillAllowanceInAllowanceAndOvertimeRate() {
+    val month = MonthKey(2026, 6)
+    val general = GeneralConfig()
+    val salary =
+      SalaryConfig(
+        baseSalary = 10_400_000L, // 400,000/day, 50,000/h regular
+        skillAllowance = 2_600_000L, // +100,000/day -> 62,500/h for OT
+        fixedWorkDays = 26,
+        hoursPerDay = 8.0,
+        mealAllowance = 0L,
+        transportAllowance = 0L,
+        otherAllowance = 0L,
+        attendanceBonus = 0L,
+      )
+    val attendance =
+      mapOf(
+        "2026-06-01" to DayRecord(date = "2026-06-01", shift = ShiftType.DAY, workUnits = 1.0, otHours = 2.0),
+      )
+
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, null)
+    assertEquals(50_000.0, payslip.hourlyRate, 0.01)
+    assertEquals(62_500.0, payslip.otHourlyRate, 0.01)
+
+    // 1/26 of 2,600,000 = 100,000
+    val skillLine = payslip.lines.first { it.id == "skill_allowance" }
+    assertEquals(100_000L, skillLine.finalAmount)
+
+    // 2h weekday OT @ 150% on 62,500/h = 187,500
+    val otLine = payslip.lines.first { it.id == "ot_weekday_day" }
+    assertEquals(187_500L, otLine.finalAmount)
+  }
 }

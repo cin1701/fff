@@ -44,6 +44,7 @@ import com.example.congluong.ui.components.AppTab
 import com.example.congluong.ui.components.FloatingGlassBottomNav
 import com.example.congluong.ui.components.GlassAtmosphereBackground
 import com.example.congluong.ui.components.GlassNavigationRail
+import com.example.congluong.ui.screens.EntryFocusField
 import com.example.congluong.ui.screens.HolidayLookupSheet
 import com.example.congluong.ui.screens.PayslipScreen
 import com.example.congluong.ui.screens.QuickEntryBottomSheet
@@ -76,7 +77,7 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
   val snackbarHostState = remember { SnackbarHostState() }
 
   var selectedTab by rememberSaveable { mutableStateOf(AppTab.TIMESHEET) }
-  var editingRow by remember { mutableStateOf<TimesheetRowModel?>(null) }
+  var editingTarget by remember { mutableStateOf<Pair<TimesheetRowModel, EntryFocusField>?>(null) }
   var showHolidayModal by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
@@ -161,7 +162,7 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
                         holidayMap = holMap,
                       )
                     },
-                    onRowClick = { row -> editingRow = row },
+                    onRowClick = { row, focusField -> editingTarget = row to focusField },
                     onPendingScrollHandled = viewModel::clearPendingScrollDate,
                     bottomContentPadding = bottomReserve,
                   )
@@ -212,17 +213,18 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
     }
   }
 
-  editingRow?.let { row ->
+  editingTarget?.let { (row, focusField) ->
     QuickEntryBottomSheet(
       row = row,
-      onDismiss = { editingRow = null },
+      initialFocus = focusField,
+      onDismiss = { editingTarget = null },
       onSave = { record ->
         viewModel.saveDayRecord(record)
-        editingRow = null
+        editingTarget = null
       },
       onClear = { dateIso ->
         viewModel.clearDayRecord(dateIso)
-        editingRow = null
+        editingTarget = null
       },
     )
   }
