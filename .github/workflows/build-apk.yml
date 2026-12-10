@@ -6,6 +6,9 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -21,18 +24,56 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --tests "com.example.CongLuongEngineTest" --tests "com.example.ExampleUnitTest"
 
-      - name: Build Debug APK
+      - name: Build Android APK
         run: ./gradlew :app:assembleDebug
+
+      - name: Prepare APK for Release
+        id: prep_apk
+        run: |
+          mkdir -p release-apks
+          SRC_APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            APK_NAME="ChamCong-${GITHUB_REF_NAME}.apk"
+          else
+            RELEASE_TAG="latest"
+            APK_NAME="ChamCong-latest.apk"
+          fi
+          cp "$SRC_APK" "release-apks/${APK_NAME}"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=release-apks/${APK_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CongLuong-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ChamCong-APK
+          path: ${{ steps.prep_apk.outputs.apk_path }}
           if-no-files-found: error
+
+      - name: Attach APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep_apk.outputs.release_tag }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Chấm Công {0}', github.ref_name) || format('Chấm Công - Bản dựng mới nhất (#{0})', github.run_number) }}
+          files: ${{ steps.prep_apk.outputs.apk_path }}
+          generate_release_notes: true
+          make_latest: 'true'
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
