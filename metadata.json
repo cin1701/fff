@@ -1,0 +1,6 @@
+{
+  "name": "Chấm Công",
+  "description": "Ứng dụng chấm công ca ngày/đêm, lịch Âm-Dương ngày lễ VN, tính lương 8 mức tăng ca và thuế TNCN 2026 chạy offline hoàn toàn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

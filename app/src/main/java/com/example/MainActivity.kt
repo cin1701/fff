@@ -1,0 +1,242 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.congluong.domain.calendar.HolidayEngine
+import com.example.congluong.domain.model.DateKey
+import com.example.congluong.domain.model.HolidayItem
+import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.platform.ExportService
+import com.example.congluong.ui.CongLuongViewModel
+import com.example.congluong.ui.TimesheetRowModel
+import com.example.congluong.ui.components.AppTab
+import com.example.congluong.ui.components.FloatingGlassBottomNav
+import com.example.congluong.ui.components.GlassAtmosphereBackground
+import com.example.congluong.ui.components.GlassNavigationRail
+import com.example.congluong.ui.screens.HolidayLookupSheet
+import com.example.congluong.ui.screens.PayslipScreen
+import com.example.congluong.ui.screens.QuickEntryBottomSheet
+import com.example.congluong.ui.screens.SettingsScreen
+import com.example.congluong.ui.screens.StatsScreen
+import com.example.congluong.ui.screens.TimesheetScreen
+import com.example.ui.theme.CongLuongTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+  private val viewModel: CongLuongViewModel by viewModels()
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    setContent {
+      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      CongLuongTheme(themeMode = uiState.generalConfig.themeMode) {
+        CongLuongAppRoot(viewModel = viewModel)
+      }
+    }
+  }
+}
+
+@Composable
+private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
+  val context = LocalContext.current
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val scope = rememberCoroutineScope()
+  val snackbarHostState = remember { SnackbarHostState() }
+
+  var selectedTab by rememberSaveable { mutableStateOf(AppTab.TIMESHEET) }
+  var editingRow by remember { mutableStateOf<TimesheetRowModel?>(null) }
+  var showHolidayModal by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    viewModel.toastMessages.collect { msg ->
+      snackbarHostState.showSnackbar(msg)
+    }
+  }
+
+  BackHandler(enabled = selectedTab != AppTab.TIMESHEET) {
+    selectedTab = AppTab.TIMESHEET
+  }
+
+  GlassAtmosphereBackground {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val useRail = maxWidth >= 700.dp
+
+      Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+          SnackbarHost(
+            hostState = snackbarHostState,
+            modifier =
+              Modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+          )
+        },
+        bottomBar = {
+          if (!useRail) {
+            FloatingGlassBottomNav(
+              selectedTab = selectedTab,
+              onSelectTab = { selectedTab = it },
+            )
+          }
+        },
+      ) { innerPadding ->
+        val bottomReserve = innerPadding.calculateBottomPadding()
+
+        Row(modifier = Modifier.fillMaxSize()) {
+          if (useRail) {
+            GlassNavigationRail(
+              selectedTab = selectedTab,
+              onSelectTab = { selectedTab = it },
+              modifier = Modifier.fillMaxHeight(),
+            )
+          }
+
+          Box(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            contentAlignment = Alignment.TopCenter,
+          ) {
+            Crossfade(
+              targetState = selectedTab,
+              modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+              label = "tabCrossfade",
+            ) { tab ->
+              when (tab) {
+                AppTab.TIMESHEET ->
+                  TimesheetScreen(
+                    uiState = uiState,
+                    onPreviousMonth = viewModel::previousMonth,
+                    onNextMonth = viewModel::nextMonth,
+                    onOpenHolidayModal = { showHolidayModal = true },
+                    onExportCsv = {
+                      val cycleDates =
+                        Formatters.getDatesForCycle(
+                          uiState.selectedMonth,
+                          uiState.generalConfig.cycleStartDay,
+                        )
+                      val holidayEngine = HolidayEngine()
+                      val holMap = mutableMapOf<DateKey, HolidayItem>()
+                      cycleDates.map { it.year }.distinct().forEach { yr ->
+                        val ov = uiState.holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
+                        holidayEngine.getHolidaysForYear(yr, ov).forEach { holMap[it.date] = it }
+                      }
+                      ExportService.shareCsvTimesheet(
+                        context = context,
+                        monthKey = uiState.selectedMonth,
+                        cycleDates = cycleDates,
+                        attendanceMap = uiState.attendanceMap,
+                        holidayMap = holMap,
+                      )
+                    },
+                    onRowClick = { row -> editingRow = row },
+                    onPendingScrollHandled = viewModel::clearPendingScrollDate,
+                    bottomContentPadding = bottomReserve,
+                  )
+
+                AppTab.PAYSLIP ->
+                  PayslipScreen(
+                    uiState = uiState,
+                    onPreviousMonth = viewModel::previousMonth,
+                    onNextMonth = viewModel::nextMonth,
+                    onSaveLineOverride = viewModel::savePayslipLineOverride,
+                    onResetLineOverride = viewModel::resetPayslipLineOverride,
+                    onExportPdf = { ExportService.sharePayslipPdf(context, uiState.payslip) },
+                    onExportPng = { ExportService.sharePayslipPng(context, uiState.payslip) },
+                    onPrint = { ExportService.printPayslip(context, uiState.payslip) },
+                    bottomContentPadding = bottomReserve,
+                  )
+
+                AppTab.STATS ->
+                  StatsScreen(
+                    uiState = uiState,
+                    onPreviousMonth = viewModel::previousMonth,
+                    onNextMonth = viewModel::nextMonth,
+                    bottomContentPadding = bottomReserve,
+                  )
+
+                AppTab.SETTINGS ->
+                  SettingsScreen(
+                    uiState = uiState,
+                    onSaveGeneralConfig = viewModel::saveGeneralConfig,
+                    onSaveSalaryConfig = viewModel::saveSalaryConfig,
+                    onExportJson = {
+                      scope.launch {
+                        val (json, tag) = viewModel.buildBackupJson()
+                        ExportService.shareJsonBackup(context, json, tag)
+                      }
+                    },
+                    onInspectImportJson = viewModel::inspectImportedJson,
+                    onConfirmRestore = viewModel::confirmRestoreBackup,
+                    onDismissBackupPreview = viewModel::dismissBackupPreview,
+                    onNotifyToast = viewModel::notifyMessage,
+                    bottomContentPadding = bottomReserve,
+                  )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  editingRow?.let { row ->
+    QuickEntryBottomSheet(
+      row = row,
+      onDismiss = { editingRow = null },
+      onSave = { record ->
+        viewModel.saveDayRecord(record)
+        editingRow = null
+      },
+      onClear = { dateIso ->
+        viewModel.clearDayRecord(dateIso)
+        editingRow = null
+      },
+    )
+  }
+
+  if (showHolidayModal) {
+    HolidayLookupSheet(
+      initialYear = uiState.selectedMonth.year,
+      getHolidaysForYear = viewModel::getHolidaysForLookupYear,
+      onSelectHoliday = { date ->
+        selectedTab = AppTab.TIMESHEET
+        viewModel.jumpToHoliday(date)
+      },
+      onAddCustomHoliday = viewModel::saveCustomHoliday,
+      onDismiss = { showHolidayModal = false },
+    )
+  }
+}

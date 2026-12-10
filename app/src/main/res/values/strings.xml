@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chấm Công</string>
+    <string name="nav_timesheet">Bảng công</string>
+    <string name="nav_payslip">Phiếu lương</string>
+    <string name="nav_stats">Thống kê</string>
+    <string name="nav_settings">Cài đặt</string>
+    <string name="reminder_channel_name">Nhắc chấm công</string>
+    <string name="reminder_channel_desc">Thông báo nhắc nhở chấm công hàng ngày</string>
+    <string name="reminder_title">Đến giờ chấm công hôm nay</string>
+    <string name="reminder_body">Ghi nhận ngày công, tăng ca hoặc ca đêm hôm nay để phiếu lương luôn chính xác.</string>
+</resources>

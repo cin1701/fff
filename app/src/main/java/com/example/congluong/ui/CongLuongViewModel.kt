@@ -1,0 +1,380 @@
+package com.example.congluong.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import com.example.congluong.data.backup.AppBackupPayload
+import com.example.congluong.data.backup.BackupManager
+import com.example.congluong.data.backup.BackupPreview
+import com.example.congluong.data.backup.BackupValidationResult
+import com.example.congluong.data.local.ConfigPreferencesStore
+import com.example.congluong.data.local.CongLuongDatabase
+import com.example.congluong.data.repository.CongLuongRepository
+import com.example.congluong.domain.calendar.HolidayEngine
+import com.example.congluong.domain.calendar.LunarCalendar
+import com.example.congluong.domain.model.DateKey
+import com.example.congluong.domain.model.DayRecord
+import com.example.congluong.domain.model.GeneralConfig
+import com.example.congluong.domain.model.HolidayItem
+import com.example.congluong.domain.model.HolidayOverride
+import com.example.congluong.domain.model.LineOverride
+import com.example.congluong.domain.model.LunarDate
+import com.example.congluong.domain.model.MonthKey
+import com.example.congluong.domain.model.MonthlyPayrollOverride
+import com.example.congluong.domain.model.MonthlyStats
+import com.example.congluong.domain.model.PayslipResult
+import com.example.congluong.domain.model.SalaryConfig
+import com.example.congluong.domain.model.ShiftType
+import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.domain.payroll.PayrollEngine
+import com.example.congluong.domain.payroll.StatsEngine
+import com.example.congluong.notifications.ReminderScheduler
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class TimesheetRowModel(
+  val date: DateKey,
+  val lunar: LunarDate,
+  val holiday: HolidayItem?,
+  val record: DayRecord?,
+  val isToday: Boolean,
+  val isPayday: Boolean,
+)
+
+data class TimesheetTotals(
+  val dayUnits: Double,
+  val nightUnits: Double,
+  val totalUnits: Double,
+  val dayOtHours: Double,
+  val nightOtHours: Double,
+  val totalOtHours: Double,
+  val daySundayHours: Double,
+  val nightSundayHours: Double,
+  val totalSundayHours: Double,
+  val dayHolidayHours: Double,
+  val nightHolidayHours: Double,
+  val totalHolidayHours: Double,
+)
+
+data class CongLuongUiState(
+  val selectedMonth: MonthKey = MonthKey.current(),
+  val generalConfig: GeneralConfig = GeneralConfig(),
+  val salaryConfig: SalaryConfig = SalaryConfig(),
+  val attendanceMap: Map<String, DayRecord> = emptyMap(),
+  val holidayOverrides: List<HolidayOverride> = emptyList(),
+  val timesheetRows: List<TimesheetRowModel> = emptyList(),
+  val timesheetTotals: TimesheetTotals = TimesheetTotals(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+  val holidaysInSelectedYear: List<HolidayItem> = emptyList(),
+  val payslip: PayslipResult =
+    PayrollEngine.calculatePayslip(
+      MonthKey.current(),
+      GeneralConfig(),
+      SalaryConfig(),
+      emptyMap(),
+      null,
+    ),
+  val stats: MonthlyStats =
+    StatsEngine.calculateMonthlyStats(
+      MonthKey.current(),
+      GeneralConfig(),
+      emptyMap(),
+      PayrollEngine.calculatePayslip(
+        MonthKey.current(),
+        GeneralConfig(),
+        SalaryConfig(),
+        emptyMap(),
+        null,
+      ),
+    ),
+  val pendingScrollDateIso: String? = null,
+  val backupPreview: BackupPreview? = null,
+)
+
+class CongLuongViewModel(application: Application) : AndroidViewModel(application) {
+  private val db =
+    Room.databaseBuilder(application, CongLuongDatabase::class.java, "congluong.db")
+      .fallbackToDestructiveMigration()
+      .build()
+  private val configStore = ConfigPreferencesStore(application)
+  private val repository = CongLuongRepository(db, configStore)
+  private val holidayEngine = HolidayEngine()
+
+  private val selectedMonthFlow = MutableStateFlow(MonthKey.current())
+  private val pendingScrollDateFlow = MutableStateFlow<String?>(null)
+  private val backupPreviewFlow = MutableStateFlow<BackupPreview?>(null)
+
+  private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+  val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
+
+  val uiState: StateFlow<CongLuongUiState> =
+    combine(
+      selectedMonthFlow,
+      repository.generalConfig,
+      repository.salaryConfig,
+      repository.attendanceMap,
+      repository.payrollOverridesMap,
+      repository.holidayOverridesList,
+      pendingScrollDateFlow,
+      backupPreviewFlow,
+    ) { values ->
+      val month = values[0] as MonthKey
+      val general = values[1] as GeneralConfig
+      val salary = values[2] as SalaryConfig
+      @Suppress("UNCHECKED_CAST")
+      val attendance = values[3] as Map<String, DayRecord>
+      @Suppress("UNCHECKED_CAST")
+      val overrides = values[4] as Map<String, MonthlyPayrollOverride>
+      @Suppress("UNCHECKED_CAST")
+      val holidayOverrides = values[5] as List<HolidayOverride>
+      val scrollTarget = values[6] as String?
+      val preview = values[7] as BackupPreview?
+
+      val today = DateKey.today()
+      val cycleDates = Formatters.getDatesForCycle(month, general.cycleStartDay)
+
+      // Combine holiday maps for years touched by cycleDates
+      val yearsInCycle = cycleDates.map { it.year }.distinct()
+      val holidayMap = mutableMapOf<DateKey, HolidayItem>()
+      for (yr in yearsInCycle) {
+        val yrOv = holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
+        holidayEngine.getHolidaysForYear(yr, yrOv).forEach { holidayMap[it.date] = it }
+      }
+
+      val rows =
+        cycleDates.map { d ->
+          TimesheetRowModel(
+            date = d,
+            lunar = LunarCalendar.convertSolarToLunar(d),
+            holiday = holidayMap[d],
+            record = attendance[d.toIsoString()],
+            isToday = d == today,
+            isPayday = d.day == general.payday,
+          )
+        }
+
+      var dayUnits = 0.0
+      var nightUnits = 0.0
+      var dayOt = 0.0
+      var nightOt = 0.0
+      var daySun = 0.0
+      var nightSun = 0.0
+      var dayHol = 0.0
+      var nightHol = 0.0
+
+      for (row in rows) {
+        val rec = row.record ?: continue
+        if (rec.shift == ShiftType.NIGHT) {
+          nightUnits += rec.workUnits
+          nightOt += rec.otHours
+          nightSun += rec.sundayHours
+          nightHol += rec.holidayHours
+        } else {
+          dayUnits += rec.workUnits
+          dayOt += rec.otHours
+          daySun += rec.sundayHours
+          dayHol += rec.holidayHours
+        }
+      }
+
+      val totals =
+        TimesheetTotals(
+          dayUnits = dayUnits,
+          nightUnits = nightUnits,
+          totalUnits = dayUnits + nightUnits,
+          dayOtHours = dayOt,
+          nightOtHours = nightOt,
+          totalOtHours = dayOt + nightOt,
+          daySundayHours = daySun,
+          nightSundayHours = nightSun,
+          totalSundayHours = daySun + nightSun,
+          dayHolidayHours = dayHol,
+          nightHolidayHours = nightHol,
+          totalHolidayHours = dayHol + nightHol,
+        )
+
+      val yearHolidays =
+        holidayEngine.getHolidaysForYear(
+          month.year,
+          holidayOverrides.filter { it.date.startsWith("%04d-".format(month.year)) },
+        )
+
+      val monthlyOverride = overrides[month.toIsoString()]
+      val payslip =
+        PayrollEngine.calculatePayslip(
+          monthKey = month,
+          generalConfig = general,
+          salaryConfig = salary,
+          attendanceMap = attendance,
+          monthlyOverride = monthlyOverride,
+        )
+      val stats =
+        StatsEngine.calculateMonthlyStats(
+          monthKey = month,
+          generalConfig = general,
+          attendanceMap = attendance,
+          payslipResult = payslip,
+        )
+
+      CongLuongUiState(
+        selectedMonth = month,
+        generalConfig = general,
+        salaryConfig = salary,
+        attendanceMap = attendance,
+        holidayOverrides = holidayOverrides,
+        timesheetRows = rows,
+        timesheetTotals = totals,
+        holidaysInSelectedYear = yearHolidays,
+        payslip = payslip,
+        stats = stats,
+        pendingScrollDateIso = scrollTarget,
+        backupPreview = preview,
+      )
+    }.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = CongLuongUiState(),
+    )
+
+  fun getHolidaysForLookupYear(year: Int): List<HolidayItem> {
+    val ov = uiState.value.holidayOverrides.filter { it.date.startsWith("%04d-".format(year)) }
+    return holidayEngine.getHolidaysForYear(year, ov)
+  }
+
+  fun selectMonth(month: MonthKey) {
+    selectedMonthFlow.value = month
+  }
+
+  fun previousMonth() {
+    selectedMonthFlow.value = selectedMonthFlow.value.previous()
+  }
+
+  fun nextMonth() {
+    selectedMonthFlow.value = selectedMonthFlow.value.next()
+  }
+
+  fun jumpToHoliday(date: DateKey) {
+    selectedMonthFlow.value = date.toMonthKey()
+    pendingScrollDateFlow.value = date.toIsoString()
+  }
+
+  fun clearPendingScrollDate() {
+    pendingScrollDateFlow.value = null
+  }
+
+  fun saveDayRecord(record: DayRecord) {
+    viewModelScope.launch {
+      repository.saveDayRecord(record)
+    }
+  }
+
+  fun clearDayRecord(dateIso: String) {
+    viewModelScope.launch {
+      repository.deleteDayRecord(dateIso)
+      _toastMessages.tryEmit("Đã xóa dữ liệu ngày $dateIso")
+    }
+  }
+
+  fun saveGeneralConfig(config: GeneralConfig) {
+    viewModelScope.launch {
+      repository.saveGeneralConfig(config)
+      ReminderScheduler.scheduleDaily(
+        context = getApplication(),
+        enabled = config.reminderEnabled,
+        hour = config.reminderHour,
+        minute = config.reminderMinute,
+      )
+    }
+  }
+
+  fun saveSalaryConfig(config: SalaryConfig) {
+    viewModelScope.launch {
+      repository.saveSalaryConfig(config)
+    }
+  }
+
+  fun savePayslipLineOverride(lineId: String, extraHours: Double, customAmount: Long?) {
+    val monthIso = uiState.value.selectedMonth.toIsoString()
+    viewModelScope.launch {
+      repository.savePayrollLineOverride(
+        monthKey = monthIso,
+        lineId = lineId,
+        override = LineOverride(extraHours = extraHours, customAmount = customAmount),
+      )
+      _toastMessages.tryEmit("Đã cập nhật khoản mục cho tháng $monthIso")
+    }
+  }
+
+  fun resetPayslipLineOverride(lineId: String) {
+    val monthIso = uiState.value.selectedMonth.toIsoString()
+    viewModelScope.launch {
+      repository.savePayrollLineOverride(monthKey = monthIso, lineId = lineId, override = null)
+      _toastMessages.tryEmit("Đã khôi phục tính toán tự động")
+    }
+  }
+
+  fun saveCustomHoliday(dateIso: String, name: String) {
+    viewModelScope.launch {
+      repository.saveHolidayOverride(HolidayOverride(date = dateIso, name = name, isRemoved = false))
+      holidayEngine.clearCache()
+      _toastMessages.tryEmit("Đã lưu ngày lễ tùy chỉnh $dateIso")
+    }
+  }
+
+  suspend fun buildBackupJson(): Pair<String, String> {
+    val nowStr = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+    val isoNow = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+    val payload = repository.exportCurrentBackup(isoNow)
+    val json = BackupManager.encodeBackup(payload)
+    repository.saveGeneralConfig(uiState.value.generalConfig.copy(lastBackupAt = isoNow))
+    return json to nowStr
+  }
+
+  fun inspectImportedJson(rawJson: String) {
+    when (val result = BackupManager.validateAndMigrate(rawJson)) {
+      is BackupValidationResult.Valid -> {
+        backupPreviewFlow.value = result.preview
+      }
+      is BackupValidationResult.Invalid -> {
+        _toastMessages.tryEmit(result.message)
+      }
+    }
+  }
+
+  fun dismissBackupPreview() {
+    backupPreviewFlow.value = null
+  }
+
+  fun confirmRestoreBackup() {
+    val preview = backupPreviewFlow.value ?: return
+    viewModelScope.launch {
+      repository.restoreBackup(preview.payload)
+      holidayEngine.clearCache()
+      ReminderScheduler.scheduleDaily(
+        context = getApplication(),
+        enabled = preview.payload.generalConfig.reminderEnabled,
+        hour = preview.payload.generalConfig.reminderHour,
+        minute = preview.payload.generalConfig.reminderMinute,
+      )
+      backupPreviewFlow.value = null
+      _toastMessages.tryEmit(
+        "Đã khôi phục ${preview.attendanceDaysCount} ngày công" +
+          if (preview.migratedFromLegacy) " (đã chuyển đổi dữ liệu cũ)" else ""
+      )
+    }
+  }
+
+  fun notifyMessage(msg: String) {
+    _toastMessages.tryEmit(msg)
+  }
+}
