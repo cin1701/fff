@@ -14,25 +14,27 @@ object Formatters {
       decimalSeparator = ','
     }
 
-  private val integerFormatter = DecimalFormat("#,##0", viSymbols)
-  private val decimalFormatter = DecimalFormat("#,##0.##", viSymbols)
+  private val integerFormatter: ThreadLocal<DecimalFormat> =
+    ThreadLocal.withInitial { DecimalFormat("#,##0", viSymbols) }
+  private val decimalFormatter: ThreadLocal<DecimalFormat> =
+    ThreadLocal.withInitial { DecimalFormat("#,##0.##", viSymbols) }
 
   fun formatVnd(amount: Long): String {
     val sign = if (amount < 0) "-" else ""
-    return "$sign${integerFormatter.format(abs(amount))} ₫"
+    return "$sign${integerFormatter.get()!!.format(abs(amount))} ₫"
   }
 
   fun formatNumber(amount: Long): String {
     val sign = if (amount < 0) "-" else ""
-    return "$sign${integerFormatter.format(abs(amount))}"
+    return "$sign${integerFormatter.get()!!.format(abs(amount))}"
   }
 
   fun formatHoursOrUnits(value: Double): String {
     if (value == 0.0) return "—"
-    return decimalFormatter.format(value)
+    return decimalFormatter.get()!!.format(value)
   }
 
-  fun formatHoursAlways(value: Double): String = decimalFormatter.format(value)
+  fun formatHoursAlways(value: Double): String = decimalFormatter.get()!!.format(value)
 
   fun shortWeekdayVi(date: DateKey): String =
     when (date.dayOfWeek()) {

@@ -5,13 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,9 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,12 +43,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,8 +64,9 @@ import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.ui.TimesheetRowModel
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoTabularStyle
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickEntryBottomSheet(
   row: TimesheetRowModel,
@@ -78,8 +77,11 @@ fun QuickEntryBottomSheet(
 ) {
   val sem = LocalSemanticColors.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  val focusManager = LocalFocusManager.current
   val existing = row.record ?: DayRecord(date = row.date.toIsoString())
 
+  var isSubmitting by remember(row.date) { mutableStateOf(false) }
   var activeTab by remember(row.date, initialFocus) { mutableStateOf(initialFocus) }
   var shift by remember(row.date) { mutableStateOf(existing.shift) }
   var workText by remember(row.date) {
@@ -97,12 +99,29 @@ fun QuickEntryBottomSheet(
   var selectedLeave by remember(row.date) { mutableStateOf(LeaveCode.fromCode(existing.leaveCode)) }
   var noteText by remember(row.date) { mutableStateOf(existing.note) }
 
+  fun hideSheetThen(afterHidden: () -> Unit) {
+    focusManager.clearFocus(force = true)
+    scope.launch {
+      try {
+        if (sheetState.isVisible) {
+          sheetState.hide()
+        }
+      } catch (_: Exception) {
+      } finally {
+        afterHidden()
+        onDismiss()
+      }
+    }
+  }
+
   fun buildAndSave() {
-    val units = workText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val ot = otText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val sun = sunText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val hol = holText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    onSave(
+    if (isSubmitting) return
+    isSubmitting = true
+    val units = workText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val ot = otText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val sun = sunText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val hol = holText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val record =
       DayRecord(
         date = row.date.toIsoString(),
         shift = shift,
@@ -113,12 +132,16 @@ fun QuickEntryBottomSheet(
         leaveCode = selectedLeave?.code,
         note = noteText.trim(),
       )
-    )
-    onDismiss()
+    hideSheetThen { onSave(record) }
   }
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = {
+      if (!isSubmitting) {
+        focusManager.clearFocus(force = true)
+        onDismiss()
+      }
+    },
     sheetState = sheetState,
     containerColor = sem.glassSurfaceElevated,
     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -128,6 +151,7 @@ fun QuickEntryBottomSheet(
         Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .imePadding()
           .navigationBarsPadding()
           .padding(horizontal = 20.dp)
           .padding(bottom = 24.dp),
@@ -155,30 +179,27 @@ fun QuickEntryBottomSheet(
         )
       }
 
-      // Shift selector (Day / Night)
-      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        SegmentedButton(
+      // Shift selector (Day / Night) using simple stable Row
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        ShiftToggleCard(
+          label = "Ca ngày",
+          icon = Icons.Rounded.WbSunny,
           selected = shift == ShiftType.DAY,
+          accentColor = sem.paydayText,
           onClick = { shift = ShiftType.DAY },
-          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-          icon = {
-            Icon(Icons.Rounded.WbSunny, contentDescription = null, modifier = Modifier.size(18.dp))
-          },
-          modifier = Modifier.testTag("shift_day_btn"),
-        ) {
-          Text("Ca ngày")
-        }
-        SegmentedButton(
+          modifier = Modifier.weight(1f).testTag("shift_day_btn"),
+        )
+        ShiftToggleCard(
+          label = "Ca đêm (+30%)",
+          icon = Icons.Rounded.NightsStay,
           selected = shift == ShiftType.NIGHT,
+          accentColor = sem.rowNightAccent,
           onClick = { shift = ShiftType.NIGHT },
-          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-          icon = {
-            Icon(Icons.Rounded.NightsStay, contentDescription = null, modifier = Modifier.size(18.dp))
-          },
-          modifier = Modifier.testTag("shift_night_btn"),
-        ) {
-          Text("Ca đêm (+30%)")
-        }
+          modifier = Modifier.weight(1f).testTag("shift_night_btn"),
+        )
       }
 
       // 4 Dedicated Board Tabs: Ngày công | Tăng ca | Chủ nhật | Làm lễ
@@ -279,38 +300,51 @@ fun QuickEntryBottomSheet(
               style = MaterialTheme.typography.labelMedium,
               color = sem.subtleText,
             )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              LeaveCode.entries.forEach { code ->
-                val selected = selectedLeave == code
-                FilterChip(
-                  selected = selected,
-                  onClick = {
-                    if (selected) {
-                      selectedLeave = null
-                    } else {
-                      selectedLeave = code
-                      if (code.isPaid && (workText.toDoubleOrNull() ?: 0.0) == 0.0) {
-                        workText = "1"
-                      } else if (!code.isPaid) {
-                        workText = "0"
-                      }
-                    }
-                  },
-                  label = { Text("${code.code} · ${if (code.isPaid) "Hưởng lương" else "Trừ CC"}") },
-                  colors =
-                    FilterChipDefaults.filterChipColors(
-                      selectedContainerColor =
-                        if (code.isPaid) MaterialTheme.colorScheme.primaryContainer
-                        else sem.warningSurface,
-                      selectedLabelColor =
-                        if (code.isPaid) MaterialTheme.colorScheme.onPrimaryContainer
-                        else sem.warningText,
-                    ),
-                  modifier = Modifier.heightIn(min = 48.dp).testTag("leave_chip_${code.code}"),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              LeaveCode.entries.chunked(2).forEach { pair ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  pair.forEach { code ->
+                    val selected = selectedLeave == code
+                    FilterChip(
+                      selected = selected,
+                      onClick = {
+                        if (selected) {
+                          selectedLeave = null
+                        } else {
+                          selectedLeave = code
+                          if (code.isPaid && (workText.toDoubleOrNull() ?: 0.0) == 0.0) {
+                            workText = "1"
+                          } else if (!code.isPaid) {
+                            workText = "0"
+                          }
+                        }
+                      },
+                      label = {
+                        Text(
+                          text = "${code.code} · ${if (code.isPaid) "Hưởng lương" else "Trừ CC"}",
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      },
+                      colors =
+                        FilterChipDefaults.filterChipColors(
+                          selectedContainerColor =
+                            if (code.isPaid) MaterialTheme.colorScheme.primaryContainer
+                            else sem.warningSurface,
+                          selectedLabelColor =
+                            if (code.isPaid) MaterialTheme.colorScheme.onPrimaryContainer
+                            else sem.warningText,
+                        ),
+                      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("leave_chip_${code.code}"),
+                    )
+                  }
+                  if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                  }
+                }
               }
             }
           }
@@ -324,22 +358,13 @@ fun QuickEntryBottomSheet(
               else "Hệ số ca ngày thường 150%",
             accentColor = MaterialTheme.colorScheme.primary,
           ) {
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              listOf("0", "1", "1.5", "2", "2.5", "3", "4").forEach { h ->
-                val label = if (h == "0") "0h" else "${h}h"
-                QuickPresetButton(
-                  label = label,
-                  selected = otText == h || (h == "0" && otText.isBlank()),
-                  accentColor = MaterialTheme.colorScheme.primary,
-                  onClick = { otText = if (h == "0") "" else h },
-                  modifier = Modifier.testTag("quick_ot_$h"),
-                )
-              }
-            }
+            PresetHoursGrid(
+              hoursList = listOf("0", "1", "1.5", "2", "2.5", "3", "4"),
+              currentText = otText,
+              accentColor = MaterialTheme.colorScheme.primary,
+              tagPrefix = "quick_ot",
+              onSelect = { h -> otText = if (h == "0") "" else h },
+            )
 
             OutlinedTextField(
               value = otText,
@@ -361,22 +386,13 @@ fun QuickEntryBottomSheet(
               else "Hệ số ngày Chủ nhật 200%",
             accentColor = sem.paydayText,
           ) {
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              listOf("0", "4", "8", "10", "12").forEach { h ->
-                val label = if (h == "0") "0h" else "${h}h"
-                QuickPresetButton(
-                  label = label,
-                  selected = sunText == h || (h == "0" && sunText.isBlank()),
-                  accentColor = sem.paydayText,
-                  onClick = { sunText = if (h == "0") "" else h },
-                  modifier = Modifier.testTag("quick_sunday_$h"),
-                )
-              }
-            }
+            PresetHoursGrid(
+              hoursList = listOf("0", "4", "8", "10", "12"),
+              currentText = sunText,
+              accentColor = sem.paydayText,
+              tagPrefix = "quick_sunday",
+              onSelect = { h -> sunText = if (h == "0") "" else h },
+            )
 
             OutlinedTextField(
               value = sunText,
@@ -398,22 +414,13 @@ fun QuickEntryBottomSheet(
               else "Hệ số ngày Lễ 300%",
             accentColor = sem.holidayText,
           ) {
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              listOf("0", "4", "8", "10", "12").forEach { h ->
-                val label = if (h == "0") "0h" else "${h}h"
-                QuickPresetButton(
-                  label = label,
-                  selected = holText == h || (h == "0" && holText.isBlank()),
-                  accentColor = sem.holidayText,
-                  onClick = { holText = if (h == "0") "" else h },
-                  modifier = Modifier.testTag("quick_holiday_$h"),
-                )
-              }
-            }
+            PresetHoursGrid(
+              hoursList = listOf("0", "4", "8", "10", "12"),
+              currentText = holText,
+              accentColor = sem.holidayText,
+              tagPrefix = "quick_holiday",
+              onSelect = { h -> holText = if (h == "0") "" else h },
+            )
 
             OutlinedTextField(
               value = holText,
@@ -444,9 +451,13 @@ fun QuickEntryBottomSheet(
       ) {
         OutlinedButton(
           onClick = {
-            onClear(row.date.toIsoString())
-            onDismiss()
+            if (!isSubmitting) {
+              isSubmitting = true
+              val dateIso = row.date.toIsoString()
+              hideSheetThen { onClear(dateIso) }
+            }
           },
+          enabled = !isSubmitting,
           border = BorderStroke(1.dp, sem.deductionNegative.copy(alpha = 0.5f)),
           modifier = Modifier.height(48.dp).testTag("clear_day_btn"),
         ) {
@@ -461,9 +472,88 @@ fun QuickEntryBottomSheet(
         }
         Button(
           onClick = { buildAndSave() },
+          enabled = !isSubmitting,
           modifier = Modifier.weight(1f).height(48.dp).testTag("save_day_btn"),
         ) {
           Text("Lưu chấm công", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShiftToggleCard(
+  label: String,
+  icon: ImageVector,
+  selected: Boolean,
+  accentColor: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val sem = LocalSemanticColors.current
+  Surface(
+    modifier =
+      modifier
+        .heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(onClick = onClick),
+    shape = RoundedCornerShape(14.dp),
+    color = if (selected) accentColor.copy(alpha = 0.14f) else sem.glassSurface,
+    border =
+      if (selected) BorderStroke(1.5.dp, accentColor)
+      else BorderStroke(1.dp, sem.glassBorder),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = if (selected) accentColor else sem.subtleText,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun PresetHoursGrid(
+  hoursList: List<String>,
+  currentText: String,
+  accentColor: Color,
+  tagPrefix: String,
+  onSelect: (String) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    hoursList.chunked(4).forEach { chunk ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        chunk.forEach { h ->
+          val label = if (h == "0") "0h" else "${h}h"
+          QuickPresetButton(
+            label = label,
+            selected = currentText == h || (h == "0" && currentText.isBlank()),
+            accentColor = accentColor,
+            onClick = { onSelect(h) },
+            modifier = Modifier.weight(1f).testTag("${tagPrefix}_$h"),
+          )
+        }
+        repeat(4 - chunk.size) {
+          Spacer(modifier = Modifier.weight(1f))
         }
       }
     }
@@ -590,7 +680,7 @@ private fun QuickPresetButton(
       else BorderStroke(1.dp, sem.glassBorder),
   ) {
     Box(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
       contentAlignment = Alignment.Center,
     ) {
       Text(

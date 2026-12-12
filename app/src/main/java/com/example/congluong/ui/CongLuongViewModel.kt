@@ -30,6 +30,7 @@ import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.PayrollEngine
 import com.example.congluong.domain.payroll.StatsEngine
 import com.example.congluong.notifications.ReminderScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -274,60 +276,102 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun saveDayRecord(record: DayRecord) {
     viewModelScope.launch {
-      repository.saveDayRecord(record)
+      try {
+        withContext(Dispatchers.IO) {
+          repository.saveDayRecord(record)
+        }
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể lưu chấm công: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun clearDayRecord(dateIso: String) {
     viewModelScope.launch {
-      repository.deleteDayRecord(dateIso)
-      _toastMessages.tryEmit("Đã xóa dữ liệu ngày $dateIso")
+      try {
+        withContext(Dispatchers.IO) {
+          repository.deleteDayRecord(dateIso)
+        }
+        _toastMessages.tryEmit("Đã xóa dữ liệu ngày $dateIso")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể xóa dữ liệu: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun saveGeneralConfig(config: GeneralConfig) {
     viewModelScope.launch {
-      repository.saveGeneralConfig(config)
-      ReminderScheduler.scheduleDaily(
-        context = getApplication(),
-        enabled = config.reminderEnabled,
-        hour = config.reminderHour,
-        minute = config.reminderMinute,
-      )
+      try {
+        withContext(Dispatchers.IO) {
+          repository.saveGeneralConfig(config)
+        }
+        ReminderScheduler.scheduleDaily(
+          context = getApplication(),
+          enabled = config.reminderEnabled,
+          hour = config.reminderHour,
+          minute = config.reminderMinute,
+        )
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể lưu cài đặt: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun saveSalaryConfig(config: SalaryConfig) {
     viewModelScope.launch {
-      repository.saveSalaryConfig(config)
+      try {
+        withContext(Dispatchers.IO) {
+          repository.saveSalaryConfig(config)
+        }
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể lưu mức lương: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun savePayslipLineOverride(lineId: String, extraHours: Double, customAmount: Long?) {
     val monthIso = uiState.value.selectedMonth.toIsoString()
     viewModelScope.launch {
-      repository.savePayrollLineOverride(
-        monthKey = monthIso,
-        lineId = lineId,
-        override = LineOverride(extraHours = extraHours, customAmount = customAmount),
-      )
-      _toastMessages.tryEmit("Đã cập nhật khoản mục cho tháng $monthIso")
+      try {
+        withContext(Dispatchers.IO) {
+          repository.savePayrollLineOverride(
+            monthKey = monthIso,
+            lineId = lineId,
+            override = LineOverride(extraHours = extraHours, customAmount = customAmount),
+          )
+        }
+        _toastMessages.tryEmit("Đã cập nhật khoản mục cho tháng $monthIso")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể cập nhật phiếu lương: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun resetPayslipLineOverride(lineId: String) {
     val monthIso = uiState.value.selectedMonth.toIsoString()
     viewModelScope.launch {
-      repository.savePayrollLineOverride(monthKey = monthIso, lineId = lineId, override = null)
-      _toastMessages.tryEmit("Đã khôi phục tính toán tự động")
+      try {
+        withContext(Dispatchers.IO) {
+          repository.savePayrollLineOverride(monthKey = monthIso, lineId = lineId, override = null)
+        }
+        _toastMessages.tryEmit("Đã khôi phục tính toán tự động")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể khôi phục phiếu lương: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 
   fun saveCustomHoliday(dateIso: String, name: String) {
     viewModelScope.launch {
-      repository.saveHolidayOverride(HolidayOverride(date = dateIso, name = name, isRemoved = false))
-      holidayEngine.clearCache()
-      _toastMessages.tryEmit("Đã lưu ngày lễ tùy chỉnh $dateIso")
+      try {
+        withContext(Dispatchers.IO) {
+          repository.saveHolidayOverride(HolidayOverride(date = dateIso, name = name, isRemoved = false))
+        }
+        holidayEngine.clearCache()
+        _toastMessages.tryEmit("Đã lưu ngày lễ tùy chỉnh $dateIso")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể lưu ngày lễ: ${e.message ?: "Lỗi lưu trữ"}")
+      }
     }
   }
 

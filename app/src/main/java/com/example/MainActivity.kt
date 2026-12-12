@@ -90,155 +90,157 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
     selectedTab = AppTab.TIMESHEET
   }
 
-  GlassAtmosphereBackground {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-      val useRail = maxWidth >= 700.dp
+  Box(modifier = Modifier.fillMaxSize()) {
+    GlassAtmosphereBackground {
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
 
-      Scaffold(
-        containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-          SnackbarHost(
-            hostState = snackbarHostState,
-            modifier =
-              Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-          )
-        },
-        bottomBar = {
-          if (!useRail) {
-            FloatingGlassBottomNav(
-              selectedTab = selectedTab,
-              onSelectTab = { selectedTab = it },
+        Scaffold(
+          containerColor = Color.Transparent,
+          contentWindowInsets = WindowInsets(0, 0, 0, 0),
+          snackbarHost = {
+            SnackbarHost(
+              hostState = snackbarHostState,
+              modifier =
+                Modifier
+                  .navigationBarsPadding()
+                  .padding(horizontal = 16.dp, vertical = 8.dp),
             )
-          }
-        },
-      ) { innerPadding ->
-        val bottomReserve = innerPadding.calculateBottomPadding()
+          },
+          bottomBar = {
+            if (!useRail) {
+              FloatingGlassBottomNav(
+                selectedTab = selectedTab,
+                onSelectTab = { selectedTab = it },
+              )
+            }
+          },
+        ) { innerPadding ->
+          val bottomReserve = innerPadding.calculateBottomPadding()
 
-        Row(modifier = Modifier.fillMaxSize()) {
-          if (useRail) {
-            GlassNavigationRail(
-              selectedTab = selectedTab,
-              onSelectTab = { selectedTab = it },
-              modifier = Modifier.fillMaxHeight(),
-            )
-          }
+          Row(modifier = Modifier.fillMaxSize()) {
+            if (useRail) {
+              GlassNavigationRail(
+                selectedTab = selectedTab,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier.fillMaxHeight(),
+              )
+            }
 
-          Box(
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-            contentAlignment = Alignment.TopCenter,
-          ) {
-            Crossfade(
-              targetState = selectedTab,
-              modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
-              label = "tabCrossfade",
-            ) { tab ->
-              when (tab) {
-                AppTab.TIMESHEET ->
-                  TimesheetScreen(
-                    uiState = uiState,
-                    onPreviousMonth = viewModel::previousMonth,
-                    onNextMonth = viewModel::nextMonth,
-                    onOpenHolidayModal = { showHolidayModal = true },
-                    onExportCsv = {
-                      val cycleDates =
-                        Formatters.getDatesForCycle(
-                          uiState.selectedMonth,
-                          uiState.generalConfig.cycleStartDay,
+            Box(
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+              contentAlignment = Alignment.TopCenter,
+            ) {
+              Crossfade(
+                targetState = selectedTab,
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                label = "tabCrossfade",
+              ) { tab ->
+                when (tab) {
+                  AppTab.TIMESHEET ->
+                    TimesheetScreen(
+                      uiState = uiState,
+                      onPreviousMonth = viewModel::previousMonth,
+                      onNextMonth = viewModel::nextMonth,
+                      onOpenHolidayModal = { showHolidayModal = true },
+                      onExportCsv = {
+                        val cycleDates =
+                          Formatters.getDatesForCycle(
+                            uiState.selectedMonth,
+                            uiState.generalConfig.cycleStartDay,
+                          )
+                        val holidayEngine = HolidayEngine()
+                        val holMap = mutableMapOf<DateKey, HolidayItem>()
+                        cycleDates.map { it.year }.distinct().forEach { yr ->
+                          val ov = uiState.holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
+                          holidayEngine.getHolidaysForYear(yr, ov).forEach { holMap[it.date] = it }
+                        }
+                        ExportService.shareCsvTimesheet(
+                          context = context,
+                          monthKey = uiState.selectedMonth,
+                          cycleDates = cycleDates,
+                          attendanceMap = uiState.attendanceMap,
+                          holidayMap = holMap,
                         )
-                      val holidayEngine = HolidayEngine()
-                      val holMap = mutableMapOf<DateKey, HolidayItem>()
-                      cycleDates.map { it.year }.distinct().forEach { yr ->
-                        val ov = uiState.holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
-                        holidayEngine.getHolidaysForYear(yr, ov).forEach { holMap[it.date] = it }
-                      }
-                      ExportService.shareCsvTimesheet(
-                        context = context,
-                        monthKey = uiState.selectedMonth,
-                        cycleDates = cycleDates,
-                        attendanceMap = uiState.attendanceMap,
-                        holidayMap = holMap,
-                      )
-                    },
-                    onRowClick = { row, focusField -> editingTarget = row to focusField },
-                    onPendingScrollHandled = viewModel::clearPendingScrollDate,
-                    bottomContentPadding = bottomReserve,
-                  )
+                      },
+                      onRowClick = { row, focusField -> editingTarget = row to focusField },
+                      onPendingScrollHandled = viewModel::clearPendingScrollDate,
+                      bottomContentPadding = bottomReserve,
+                    )
 
-                AppTab.PAYSLIP ->
-                  PayslipScreen(
-                    uiState = uiState,
-                    onPreviousMonth = viewModel::previousMonth,
-                    onNextMonth = viewModel::nextMonth,
-                    onSaveLineOverride = viewModel::savePayslipLineOverride,
-                    onResetLineOverride = viewModel::resetPayslipLineOverride,
-                    onExportPdf = { ExportService.sharePayslipPdf(context, uiState.payslip) },
-                    onExportPng = { ExportService.sharePayslipPng(context, uiState.payslip) },
-                    onPrint = { ExportService.printPayslip(context, uiState.payslip) },
-                    bottomContentPadding = bottomReserve,
-                  )
+                  AppTab.PAYSLIP ->
+                    PayslipScreen(
+                      uiState = uiState,
+                      onPreviousMonth = viewModel::previousMonth,
+                      onNextMonth = viewModel::nextMonth,
+                      onSaveLineOverride = viewModel::savePayslipLineOverride,
+                      onResetLineOverride = viewModel::resetPayslipLineOverride,
+                      onExportPdf = { ExportService.sharePayslipPdf(context, uiState.payslip) },
+                      onExportPng = { ExportService.sharePayslipPng(context, uiState.payslip) },
+                      onPrint = { ExportService.printPayslip(context, uiState.payslip) },
+                      bottomContentPadding = bottomReserve,
+                    )
 
-                AppTab.STATS ->
-                  StatsScreen(
-                    uiState = uiState,
-                    onPreviousMonth = viewModel::previousMonth,
-                    onNextMonth = viewModel::nextMonth,
-                    bottomContentPadding = bottomReserve,
-                  )
+                  AppTab.STATS ->
+                    StatsScreen(
+                      uiState = uiState,
+                      onPreviousMonth = viewModel::previousMonth,
+                      onNextMonth = viewModel::nextMonth,
+                      bottomContentPadding = bottomReserve,
+                    )
 
-                AppTab.SETTINGS ->
-                  SettingsScreen(
-                    uiState = uiState,
-                    onSaveGeneralConfig = viewModel::saveGeneralConfig,
-                    onSaveSalaryConfig = viewModel::saveSalaryConfig,
-                    onExportJson = {
-                      scope.launch {
-                        val (json, tag) = viewModel.buildBackupJson()
-                        ExportService.shareJsonBackup(context, json, tag)
-                      }
-                    },
-                    onInspectImportJson = viewModel::inspectImportedJson,
-                    onConfirmRestore = viewModel::confirmRestoreBackup,
-                    onDismissBackupPreview = viewModel::dismissBackupPreview,
-                    onNotifyToast = viewModel::notifyMessage,
-                    bottomContentPadding = bottomReserve,
-                  )
+                  AppTab.SETTINGS ->
+                    SettingsScreen(
+                      uiState = uiState,
+                      onSaveGeneralConfig = viewModel::saveGeneralConfig,
+                      onSaveSalaryConfig = viewModel::saveSalaryConfig,
+                      onExportJson = {
+                        scope.launch {
+                          val (json, tag) = viewModel.buildBackupJson()
+                          ExportService.shareJsonBackup(context, json, tag)
+                        }
+                      },
+                      onInspectImportJson = viewModel::inspectImportedJson,
+                      onConfirmRestore = viewModel::confirmRestoreBackup,
+                      onDismissBackupPreview = viewModel::dismissBackupPreview,
+                      onNotifyToast = viewModel::notifyMessage,
+                      bottomContentPadding = bottomReserve,
+                    )
+                }
               }
             }
           }
         }
       }
     }
-  }
 
-  editingTarget?.let { (row, focusField) ->
-    QuickEntryBottomSheet(
-      row = row,
-      initialFocus = focusField,
-      onDismiss = { editingTarget = null },
-      onSave = { record ->
-        viewModel.saveDayRecord(record)
-        editingTarget = null
-      },
-      onClear = { dateIso ->
-        viewModel.clearDayRecord(dateIso)
-        editingTarget = null
-      },
-    )
-  }
+    editingTarget?.let { (row, focusField) ->
+      androidx.compose.runtime.key(row.date.toIsoString()) {
+        QuickEntryBottomSheet(
+          row = row,
+          initialFocus = focusField,
+          onDismiss = { editingTarget = null },
+          onSave = { record ->
+            viewModel.saveDayRecord(record)
+          },
+          onClear = { dateIso ->
+            viewModel.clearDayRecord(dateIso)
+          },
+        )
+      }
+    }
 
-  if (showHolidayModal) {
-    HolidayLookupSheet(
-      initialYear = uiState.selectedMonth.year,
-      getHolidaysForYear = viewModel::getHolidaysForLookupYear,
-      onSelectHoliday = { date ->
-        selectedTab = AppTab.TIMESHEET
-        viewModel.jumpToHoliday(date)
-      },
-      onAddCustomHoliday = viewModel::saveCustomHoliday,
-      onDismiss = { showHolidayModal = false },
-    )
+    if (showHolidayModal) {
+      HolidayLookupSheet(
+        initialYear = uiState.selectedMonth.year,
+        getHolidaysForYear = viewModel::getHolidaysForLookupYear,
+        onSelectHoliday = { date ->
+          selectedTab = AppTab.TIMESHEET
+          viewModel.jumpToHoliday(date)
+        },
+        onAddCustomHoliday = viewModel::saveCustomHoliday,
+        onDismiss = { showHolidayModal = false },
+      )
+    }
   }
 }
