@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
-import com.example.congluong.data.backup.AppBackupPayload
 import com.example.congluong.data.backup.BackupManager
 import com.example.congluong.data.backup.BackupPreview
 import com.example.congluong.data.backup.BackupValidationResult
@@ -145,7 +144,6 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
       val today = DateKey.today()
       val cycleDates = Formatters.getDatesForCycle(month, general.cycleStartDay)
 
-      // Combine holiday maps for years touched by cycleDates
       val yearsInCycle = cycleDates.map { it.year }.distinct()
       val holidayMap = mutableMapOf<DateKey, HolidayItem>()
       for (yr in yearsInCycle) {
