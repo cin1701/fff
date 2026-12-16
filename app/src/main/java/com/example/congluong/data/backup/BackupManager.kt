@@ -1,5 +1,7 @@
 package com.example.congluong.data.backup
 
+import com.example.congluong.domain.model.AllowanceCategory
+import com.example.congluong.domain.model.AllowanceItem
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.DayRecord
 import com.example.congluong.domain.model.GeneralConfig
@@ -133,6 +135,7 @@ object BackupManager {
         cycleStartDay = (genMap["cycleStartDay"] as? Number)?.toInt() ?: 1,
         payday = (genMap["payday"] as? Number)?.toInt() ?: 10,
         annualLeaveQuota = (genMap["annualLeaveQuota"] as? Number)?.toDouble() ?: 12.0,
+        annualLeaveUsedOffset = (genMap["annualLeaveUsedOffset"] as? Number)?.toDouble() ?: 0.0,
         reminderEnabled =
           (genMap["reminderEnabled"] as? Boolean)
             ?: (reminderMap["enabled"] as? Boolean)
@@ -168,8 +171,31 @@ object BackupManager {
         skillAllowance = (salMap["skillAllowance"] as? Number)?.toLong() ?: 0L,
         attendanceBonus = (salMap["attendanceBonus"] as? Number)?.toLong() ?: 500_000L,
         mealAllowance = (salMap["mealAllowance"] as? Number)?.toLong() ?: 730_000L,
+        lunchMealPerDay = (salMap["lunchMealPerDay"] as? Number)?.toLong() ?: 0L,
+        overtimeMealPerDay = (salMap["overtimeMealPerDay"] as? Number)?.toLong() ?: 0L,
+        overtimeMealMinHours = (salMap["overtimeMealMinHours"] as? Number)?.toDouble() ?: 2.0,
+        overtimeMealStrictGreater = (salMap["overtimeMealStrictGreater"] as? Boolean) ?: true,
         transportAllowance = (salMap["transportAllowance"] as? Number)?.toLong() ?: 300_000L,
         otherAllowance = (salMap["otherAllowance"] as? Number)?.toLong() ?: 0L,
+        customAllowances =
+          (salMap["customAllowances"] as? List<*>)
+            ?.mapIndexedNotNull { idx, rawItem ->
+              val m = rawItem as? Map<*, *> ?: return@mapIndexedNotNull null
+              val name = (m["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
+              val catStr = (m["category"] as? String)?.uppercase() ?: "OTHER"
+              val category =
+                AllowanceCategory.entries.firstOrNull { it.name == catStr } ?: AllowanceCategory.OTHER
+              AllowanceItem(
+                id = (m["id"] as? String)?.takeIf { it.isNotBlank() } ?: "migrated_$idx",
+                name = name,
+                amount = (m["amount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+                taxable = (m["taxable"] as? Boolean) ?: category.defaultTaxable,
+                category = category,
+                prorateByWork = (m["prorateByWork"] as? Boolean) ?: true,
+                includeInOvertimeBase = (m["includeInOvertimeBase"] as? Boolean) ?: false,
+              )
+            }
+            ?: emptyList(),
         standardWorkDaysMode = standardMode,
         fixedWorkDays = (salMap["fixedWorkDays"] as? Number)?.toInt() ?: 26,
         hoursPerDay = (salMap["hoursPerDay"] as? Number)?.toDouble() ?: 8.0,

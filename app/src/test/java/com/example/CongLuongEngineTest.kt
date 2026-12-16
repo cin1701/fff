@@ -4,6 +4,8 @@ import com.example.congluong.data.backup.BackupManager
 import com.example.congluong.data.backup.BackupValidationResult
 import com.example.congluong.domain.calendar.HolidayEngine
 import com.example.congluong.domain.calendar.LunarCalendar
+import com.example.congluong.domain.model.AllowanceCategory
+import com.example.congluong.domain.model.AllowanceItem
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.DayRecord
 import com.example.congluong.domain.model.GeneralConfig
@@ -180,5 +182,131 @@ class CongLuongEngineTest {
     // 2h weekday OT @ 150% on 62,500/h = 187,500
     val otLine = payslip.lines.first { it.id == "ot_weekday_day" }
     assertEquals(187_500L, otLine.finalAmount)
+  }
+
+  @Test
+  fun payrollEngine_calculatesDailyLunchAndThresholdOvertimeMealAllowances() {
+    val month = MonthKey(2026, 7)
+    val general = GeneralConfig()
+    val salaryStrictGt =
+      SalaryConfig(
+        baseSalary = 10_400_000L,
+        fixedWorkDays = 26,
+        hoursPerDay = 8.0,
+        mealAllowance = 0L,
+        lunchMealPerDay = 30_000L,
+        overtimeMealPerDay = 25_000L,
+        overtimeMealMinHours = 2.0,
+        overtimeMealStrictGreater = true,
+      )
+
+    val attendance =
+      mapOf(
+        // Full day, exact 2.0h OT -> gets lunch (1.0), NOT OT meal when strict > 2.0h
+        "2026-07-01" to DayRecord(date = "2026-07-01", shift = ShiftType.DAY, workUnits = 1.0, otHours = 2.0),
+        // Full day, 2.5h OT -> gets lunch (1.0) AND OT meal (1)
+        "2026-07-02" to DayRecord(date = "2026-07-02", shift = ShiftType.DAY, workUnits = 1.0, otHours = 2.5),
+        // Half day, 3.0h OT -> gets 0.5 lunch AND OT meal (1)
+        "2026-07-03" to DayRecord(date = "2026-07-03", shift = ShiftType.DAY, workUnits = 0.5, otHours = 3.0),
+        // Paid leave (PN) -> does NOT attend work, 0 lunch, 0 OT meal
+        "2026-07-04" to DayRecord(date = "2026-07-04", shift = ShiftType.DAY, workUnits = 1.0, leaveCode = LeaveCode.PN.code),
+        // Sunday 11h (8h + 3h extra > 2h) -> gets lunch (1.0) AND OT meal (1)
+        "2026-07-05" to DayRecord(date = "2026-07-05", shift = ShiftType.DAY, workUnits = 0.0, sundayHours = 11.0),
+      )
+
+    val strictPayslip = PayrollEngine.calculatePayslip(month, general, salaryStrictGt, attendance, null)
+    val lunchLineStrict = strictPayslip.lines.first { it.id == "lunch_meal_allowance" }
+    val otMealLineStrict = strictPayslip.lines.first { it.id == "ot_meal_allowance" }
+
+    // Worked days = 1.0 + 1.0 + 0.5 + 1.0 (Sunday >= 4h) = 3.5 days -> 105,000 VND
+    assertEquals(3.5, lunchLineStrict.computedQuantity, 0.001)
+    assertEquals(105_000L, lunchLineStrict.finalAmount)
+    // Qualifying OT meal days with > 2.0h = 3 days (Jul 2, Jul 3, Jul 5) -> 75,000 VND
+    assertEquals(3.0, otMealLineStrict.computedQuantity, 0.001)
+    assertEquals(75_000L, otMealLineStrict.finalAmount)
+
+    // With >= 2.0h (overtimeMealStrictGreater = false), Jul 1 (2.0h) also qualifies -> 4 days = 100,000 VND
+    val salaryGte = salaryStrictGt.copy(overtimeMealStrictGreater = false)
+    val gtePayslip = PayrollEngine.calculatePayslip(month, general, salaryGte, attendance, null)
+    val otMealLineGte = gtePayslip.lines.first { it.id == "ot_meal_allowance" }
+    assertEquals(4.0, otMealLineGte.computedQuantity, 0.001)
+    assertEquals(100_000L, otMealLineGte.finalAmount)
+
+    // Monthly override on lunch_meal_allowance works cleanly
+    val override = MonthlyPayrollOverride("2026-07", mapOf("lunch_meal_allowance" to LineOverride(customAmount = 200_000L)))
+    val overriddenPayslip = PayrollEngine.calculatePayslip(month, general, salaryStrictGt, attendance, override)
+    assertEquals(200_000L, overriddenPayslip.lines.first { it.id == "lunch_meal_allowance" }.finalAmount)
+  }
+
+  @Test
+  fun statsEngine_respectsAnnualLeaveQuotaAndUsedOffset() {
+    val month = MonthKey(2026, 8)
+    val general = GeneralConfig(annualLeaveQuota = 15.0, annualLeaveUsedOffset = 3.5)
+    val salary = SalaryConfig()
+    val attendance =
+      mapOf(
+        "2026-08-05" to DayRecord(date = "2026-08-05", workUnits = 1.0, leaveCode = LeaveCode.PN.code),
+        "2026-08-10" to DayRecord(date = "2026-08-10", workUnits = 0.5, leaveCode = LeaveCode.PN.code),
+      )
+
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, null)
+    val stats = StatsEngine.calculateMonthlyStats(month, general, attendance, payslip)
+
+    // In-month PN = 1.5 days; total YTD with 3.5 offset = 5.0 days; remaining from 15.0 = 10.0 days
+    assertEquals(1.5, stats.annualLeaveUsedInMonth, 0.001)
+    assertEquals(5.0, stats.annualLeaveUsedYtd, 0.001)
+    assertEquals(10.0, stats.annualLeaveRemaining, 0.001)
+  }
+
+  @Test
+  fun payrollEngine_calculatesCategorizedCustomAllowancesWithTaxAndOtRules() {
+    val month = MonthKey(2026, 9)
+    val general = GeneralConfig()
+    val salary =
+      SalaryConfig(
+        baseSalary = 10_400_000L, // 400,000/day
+        fixedWorkDays = 26,
+        hoursPerDay = 8.0,
+        mealAllowance = 0L,
+        transportAllowance = 0L,
+        attendanceBonus = 0L,
+        customAllowances =
+          listOf(
+            AllowanceItem(
+              id = "pos",
+              name = "Phụ cấp chức vụ",
+              amount = 2_600_000L, // +100,000/day -> 62,500/h OT base
+              taxable = true,
+              category = AllowanceCategory.POSITION,
+              prorateByWork = true,
+              includeInOvertimeBase = true,
+            ),
+            AllowanceItem(
+              id = "haz",
+              name = "Phụ cấp độc hại",
+              amount = 400_000L, // Fixed full month when active, tax exempt
+              taxable = false,
+              category = AllowanceCategory.HAZARD,
+              prorateByWork = false,
+              includeInOvertimeBase = false,
+            ),
+          ),
+      )
+
+    val attendance =
+      mapOf(
+        "2026-09-01" to DayRecord(date = "2026-09-01", workUnits = 1.0, otHours = 2.0),
+      )
+
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, null)
+
+    // OT hourly rate includes Phụ cấp chức vụ: (10,400,000 + 2,600,000) / 26 / 8 = 62,500/h
+    assertEquals(62_500.0, payslip.otHourlyRate, 0.01)
+    assertEquals(100_000L, payslip.lines.first { it.id == "custom_allowance_pos" }.finalAmount)
+    assertEquals(400_000L, payslip.lines.first { it.id == "custom_allowance_haz" }.finalAmount)
+    assertEquals(187_500L, payslip.lines.first { it.id == "ot_weekday_day" }.finalAmount)
+
+    // Tax exempt includes 400,000 hazard allowance + 62,500 OT differential = 462,500
+    assertEquals(462_500L, payslip.taxExemptIncome)
   }
 }

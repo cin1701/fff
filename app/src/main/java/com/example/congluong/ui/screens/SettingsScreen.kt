@@ -22,11 +22,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Percent
@@ -81,6 +86,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.congluong.data.backup.BackupPreview
+import com.example.congluong.domain.model.AllowanceCategory
+import com.example.congluong.domain.model.AllowanceItem
 import com.example.congluong.domain.model.GeneralConfig
 import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.StandardWorkDaysMode
@@ -93,6 +100,7 @@ import com.example.congluong.ui.components.GlassCard
 import com.example.congluong.ui.components.GlassTokens
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoTabularStyle
+import java.util.UUID
 import kotlin.math.roundToLong
 
 private enum class SettingsSection(
@@ -101,7 +109,7 @@ private enum class SettingsSection(
   val icon: ImageVector,
 ) {
   APPEARANCE_CYCLE("Giao diện & Chu kỳ công", "Chế độ sáng/tối, công chuẩn, ngày lương", Icons.Rounded.Palette),
-  SALARY_ALLOWANCE("Mức lương & Phụ cấp", "Lương cơ bản, tay nghề, chuyên cần, ăn ca", Icons.Rounded.AccountBalanceWallet),
+  SALARY_ALLOWANCE("Mức lương & Phụ cấp", "Lương cơ bản, tay nghề, cơm trưa, cơm tăng ca", Icons.Rounded.AccountBalanceWallet),
   OVERTIME_RATES("Hệ số Tăng ca & Ca đêm", "8 mức hệ số ngày, đêm, Chủ nhật, Lễ", Icons.Rounded.Percent),
   DEDUCTIONS_TAX("Khấu trừ & Thuế TNCN", "BHXH 10,5%, truy thu BHYT, thuế 2026", Icons.Rounded.ReceiptLong),
   LEAVE_BACKUP("Phép năm & Sao lưu JSON", "Hạn mức phép, gửi Gmail, khôi phục dữ liệu", Icons.Rounded.Backup),
@@ -164,6 +172,8 @@ fun SettingsScreen(
 
   var currentSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
   var activeEditModal by remember { mutableStateOf<SettingEditModal?>(null) }
+  var editingAllowanceItem by remember { mutableStateOf<AllowanceItem?>(null) }
+  var showAddAllowanceSheet by remember { mutableStateOf(false) }
 
   BackHandler(enabled = currentSection != null) {
     currentSection = null
@@ -250,10 +260,17 @@ fun SettingsScreen(
             SettingsCategoryItemCard(
               section = SettingsSection.SALARY_ALLOWANCE,
               summary =
-                if (salary.skillAllowance > 0L) {
-                  "Lương CB ${Formatters.formatVnd(salary.baseSalary)} · Tay nghề ${Formatters.formatVnd(salary.skillAllowance)}"
-                } else {
-                  "Lương CB ${Formatters.formatVnd(salary.baseSalary)} · Chuyên cần ${Formatters.formatVnd(salary.attendanceBonus)}"
+                buildString {
+                  append("Lương CB ${Formatters.formatVnd(salary.baseSalary)}")
+                  if (salary.customAllowances.isNotEmpty()) {
+                    append(" · ${salary.customAllowances.size} PC bổ sung")
+                  } else if (salary.lunchMealPerDay > 0L || salary.overtimeMealPerDay > 0L) {
+                    append(" · Cơm ${Formatters.formatVnd(salary.lunchMealPerDay)}/${Formatters.formatVnd(salary.overtimeMealPerDay)}")
+                  } else if (salary.skillAllowance > 0L) {
+                    append(" · Tay nghề ${Formatters.formatVnd(salary.skillAllowance)}")
+                  } else {
+                    append(" · Chuyên cần ${Formatters.formatVnd(salary.attendanceBonus)}")
+                  }
                 },
               onClick = { currentSection = SettingsSection.SALARY_ALLOWANCE },
             )
@@ -279,8 +296,13 @@ fun SettingsScreen(
             SettingsCategoryItemCard(
               section = SettingsSection.LEAVE_BACKUP,
               summary =
-                "Phép năm ${Formatters.formatHoursAlways(general.annualLeaveQuota)} ngày" +
-                  (general.lastBackupAt?.let { " · Backup $it" } ?: " · Xuất/nhập JSON"),
+                buildString {
+                  append("Phép năm ${Formatters.formatHoursAlways(general.annualLeaveQuota)} ngày")
+                  if (general.annualLeaveUsedOffset > 0.0) {
+                    append(" (đã nghỉ ${Formatters.formatHoursAlways(general.annualLeaveUsedOffset)})")
+                  }
+                  append(general.lastBackupAt?.let { " · Backup $it" } ?: " · Xuất/nhập JSON")
+                },
               onClick = { currentSection = SettingsSection.LEAVE_BACKUP },
             )
           }
@@ -527,20 +549,126 @@ fun SettingsScreen(
                     SettingsDivider()
 
                     SettingsValueRow(
-                      title = "Phụ cấp ăn ca",
-                      subtitle = "Miễn thuế TNCN tối đa 730.000 ₫/tháng",
+                      title = "Phụ cấp ăn ca (theo tháng)",
+                      subtitle = "Khoản cố định/tháng theo tỷ lệ công · Miễn thuế tối đa 730k",
                       value = Formatters.formatVnd(salary.mealAllowance),
                       onClick = {
                         activeEditModal =
                           SettingEditModal.Currency(
-                            title = "Phụ cấp ăn ca",
-                            subtitle = "Phụ cấp cơm trưa / ăn ca hàng tháng",
+                            title = "Phụ cấp ăn ca (theo tháng)",
+                            subtitle = "Khoản phụ cấp ăn ca cố định hàng tháng (tính theo tỷ lệ công)",
                             currentValue = salary.mealAllowance,
                             presets = listOf(0L, 500_000L, 730_000L, 1_000_000L),
                             onSave = { onSaveSalaryConfig(salary.copy(mealAllowance = it)) },
                           )
                       },
                     )
+
+                    SettingsDivider()
+
+                    SettingsValueRow(
+                      title = "Tiền cơm trưa (theo ngày đi làm)",
+                      subtitle = "Nhân với số ngày đi làm thực tế trong chu kỳ",
+                      value =
+                        if (salary.lunchMealPerDay > 0L) "${Formatters.formatVnd(salary.lunchMealPerDay)}/ngày"
+                        else "Chưa bật (0 ₫)",
+                      valueColor =
+                        if (salary.lunchMealPerDay > 0L) MaterialTheme.colorScheme.primary
+                        else sem.subtleText,
+                      testTag = "input_lunch_meal_per_day",
+                      onClick = {
+                        activeEditModal =
+                          SettingEditModal.Currency(
+                            title = "Tiền cơm trưa / ngày đi làm",
+                            subtitle = "Số tiền cơm trưa được tính cho mỗi ngày công đi làm thực tế",
+                            currentValue = salary.lunchMealPerDay,
+                            presets = listOf(0L, 20_000L, 25_000L, 30_000L, 35_000L, 40_000L, 50_000L),
+                            onSave = { onSaveSalaryConfig(salary.copy(lunchMealPerDay = it)) },
+                          )
+                      },
+                    )
+
+                    SettingsDivider()
+
+                    SettingsValueRow(
+                      title = "Tiền cơm tăng ca (theo ngày OT)",
+                      subtitle = "Mỗi ngày đạt mốc giờ tăng ca sẽ được cộng khoản này",
+                      value =
+                        if (salary.overtimeMealPerDay > 0L) "${Formatters.formatVnd(salary.overtimeMealPerDay)}/ngày"
+                        else "Chưa bật (0 ₫)",
+                      valueColor =
+                        if (salary.overtimeMealPerDay > 0L) MaterialTheme.colorScheme.primary
+                        else sem.subtleText,
+                      testTag = "input_ot_meal_per_day",
+                      onClick = {
+                        activeEditModal =
+                          SettingEditModal.Currency(
+                            title = "Tiền cơm tăng ca / ngày đạt mốc",
+                            subtitle = "Khoản hỗ trợ cơm khi tăng ca vượt mốc giờ quy định",
+                            currentValue = salary.overtimeMealPerDay,
+                            presets = listOf(0L, 20_000L, 25_000L, 30_000L, 35_000L, 40_000L),
+                            onSave = { onSaveSalaryConfig(salary.copy(overtimeMealPerDay = it)) },
+                          )
+                      },
+                    )
+
+                    SettingsDivider()
+
+                    val otMealHoursStr = Formatters.formatHoursAlways(salary.overtimeMealMinHours)
+                    SettingsValueRow(
+                      title = "Mốc giờ tăng ca được tính cơm",
+                      subtitle =
+                        if (salary.overtimeMealStrictGreater) {
+                          "Làm tăng ca trên $otMealHoursStr giờ/ngày (> ${otMealHoursStr}h) mới tính"
+                        } else {
+                          "Làm tăng ca từ $otMealHoursStr giờ/ngày trở lên (≥ ${otMealHoursStr}h) là tính"
+                        },
+                      value =
+                        if (salary.overtimeMealStrictGreater) "> $otMealHoursStr giờ"
+                        else "≥ $otMealHoursStr giờ",
+                      valueColor = MaterialTheme.colorScheme.primary,
+                      testTag = "input_ot_meal_min_hours",
+                      onClick = {
+                        activeEditModal =
+                          SettingEditModal.DecimalNumber(
+                            title = "Mốc giờ tăng ca tính cơm",
+                            subtitle = "Nhập số giờ tăng ca tối thiểu trong ngày để được hưởng tiền cơm tăng ca",
+                            unit = "giờ",
+                            currentValue = salary.overtimeMealMinHours,
+                            presets = listOf(1.0, 1.5, 2.0, 2.5, 3.0, 4.0),
+                            onSave = { v -> onSaveSalaryConfig(salary.copy(overtimeMealMinHours = v.coerceIn(0.0, 12.0))) },
+                          )
+                      },
+                    )
+
+                    Column(
+                      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        text = "Điều kiện so sánh giờ tăng ca",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = sem.subtleText,
+                      )
+                      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                          selected = salary.overtimeMealStrictGreater,
+                          onClick = { onSaveSalaryConfig(salary.copy(overtimeMealStrictGreater = true)) },
+                          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                          modifier = Modifier.testTag("ot_meal_condition_gt"),
+                        ) {
+                          Text("Làm trên (> ${otMealHoursStr}h)", maxLines = 1)
+                        }
+                        SegmentedButton(
+                          selected = !salary.overtimeMealStrictGreater,
+                          onClick = { onSaveSalaryConfig(salary.copy(overtimeMealStrictGreater = false)) },
+                          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                          modifier = Modifier.testTag("ot_meal_condition_gte"),
+                        ) {
+                          Text("Làm từ (≥ ${otMealHoursStr}h)", maxLines = 1)
+                        }
+                      }
+                    }
 
                     SettingsDivider()
 
@@ -563,20 +691,121 @@ fun SettingsScreen(
                     SettingsDivider()
 
                     SettingsValueRow(
-                      title = "Phụ cấp khác",
-                      subtitle = "Chức vụ, kỹ thuật, độc hại...",
+                      title = "Phụ cấp khác (khoản gộp)",
+                      subtitle = "Khoản phụ cấp bổ sung chung (tỷ lệ theo công)",
                       value = Formatters.formatVnd(salary.otherAllowance),
                       onClick = {
                         activeEditModal =
                           SettingEditModal.Currency(
-                            title = "Phụ cấp khác",
-                            subtitle = "Tổng các khoản phụ cấp cố định bổ sung",
+                            title = "Phụ cấp khác (khoản gộp)",
+                            subtitle = "Khoản phụ cấp chung bổ sung mỗi tháng",
                             currentValue = salary.otherAllowance,
                             presets = listOf(0L, 300_000L, 500_000L, 1_000_000L),
                             onSave = { onSaveSalaryConfig(salary.copy(otherAllowance = it)) },
                           )
                       },
                     )
+                  }
+                }
+              }
+
+              item {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = "Các phụ cấp khác & Phân loại",
+                          style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                          fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                          text =
+                            if (salary.customAllowances.isEmpty()) {
+                              "Thêm chức vụ, độc hại, điện thoại, nhà trọ... và phân loại"
+                            } else {
+                              "${salary.customAllowances.size} khoản · Tổng ${Formatters.formatVnd(salary.customAllowances.sumOf { it.amount })}"
+                            },
+                          style = MaterialTheme.typography.labelSmall,
+                          color = sem.subtleText,
+                        )
+                      }
+                    }
+
+                    salary.customAllowances.forEach { item ->
+                      SettingsDivider()
+                      val ruleText =
+                        buildList {
+                          add(item.category.label)
+                          add(if (item.prorateByWork) "Theo công" else "Cố định")
+                          add(if (item.taxable) "Tính thuế" else "Miễn thuế")
+                          if (item.includeInOvertimeBase) add("Cộng OT")
+                        }.joinToString(" · ")
+                      Row(
+                        modifier =
+                          Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable { editingAllowanceItem = item }
+                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+                            .testTag("custom_allowance_row_${item.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                      ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                            fontWeight = FontWeight.SemiBold,
+                          )
+                          Text(
+                            text = ruleText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sem.subtleText,
+                          )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                          text = Formatters.formatVnd(item.amount),
+                          style = MonoTabularStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                          color = MaterialTheme.colorScheme.primary,
+                        )
+                        IconButton(
+                          onClick = {
+                            onSaveSalaryConfig(
+                              salary.copy(customAllowances = salary.customAllowances.filterNot { it.id == item.id })
+                            )
+                            onNotifyToast("Đã xóa phụ cấp \"${item.name}\"")
+                          },
+                          modifier = Modifier.minimumInteractiveComponentSize().testTag("delete_allowance_${item.id}"),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Xóa ${item.name}",
+                            tint = sem.deductionNegative,
+                            modifier = Modifier.size(18.dp),
+                          )
+                        }
+                      }
+                    }
+
+                    SettingsDivider()
+
+                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                      OutlinedButton(
+                        onClick = { showAddAllowanceSheet = true },
+                        shape = RoundedCornerShape(GlassTokens.RowRadius),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_custom_allowance_btn"),
+                      ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thêm phụ cấp khác & phân loại", fontWeight = FontWeight.SemiBold)
+                      }
+                    }
                   }
                 }
               }
@@ -849,8 +1078,29 @@ fun SettingsScreen(
                             subtitle = "Số ngày phép hưởng lương mỗi năm",
                             unit = "ngày",
                             currentValue = general.annualLeaveQuota,
-                            presets = listOf(12.0, 14.0, 15.0, 16.0),
+                            presets = listOf(12.0, 13.0, 14.0, 15.0, 16.0, 18.0),
                             onSave = { v -> onSaveGeneralConfig(general.copy(annualLeaveQuota = v.coerceIn(0.0, 60.0))) },
+                          )
+                      },
+                    )
+
+                    SettingsDivider()
+
+                    SettingsValueRow(
+                      icon = Icons.Rounded.BeachAccess,
+                      title = "Phép năm đã nghỉ trước đó",
+                      subtitle = "Số ngày đã nghỉ ngoài bảng công (trừ vào phép còn lại)",
+                      value = "${Formatters.formatHoursAlways(general.annualLeaveUsedOffset)} ngày",
+                      testTag = "input_leave_used_offset",
+                      onClick = {
+                        activeEditModal =
+                          SettingEditModal.DecimalNumber(
+                            title = "Phép năm đã nghỉ trước đó",
+                            subtitle = "Nhập số ngày phép năm bạn đã nghỉ trước khi theo dõi trên app",
+                            unit = "ngày",
+                            currentValue = general.annualLeaveUsedOffset,
+                            presets = listOf(0.0, 1.0, 2.0, 3.0, 5.0),
+                            onSave = { v -> onSaveGeneralConfig(general.copy(annualLeaveUsedOffset = v.coerceIn(0.0, 60.0))) },
                           )
                       },
                     )
@@ -979,6 +1229,39 @@ fun SettingsScreen(
     SettingEditBottomSheet(
       modal = modal,
       onDismiss = { activeEditModal = null },
+    )
+  }
+
+  if (showAddAllowanceSheet || editingAllowanceItem != null) {
+    CustomAllowanceBottomSheet(
+      initialItem = editingAllowanceItem,
+      onDismiss = {
+        showAddAllowanceSheet = false
+        editingAllowanceItem = null
+      },
+      onSave = { savedItem ->
+        val updated =
+          if (editingAllowanceItem == null) {
+            salary.customAllowances + savedItem
+          } else {
+            salary.customAllowances.map { if (it.id == savedItem.id) savedItem else it }
+          }
+        onSaveSalaryConfig(salary.copy(customAllowances = updated))
+        onNotifyToast("Đã lưu phụ cấp \"${savedItem.name}\" (${savedItem.category.label})")
+        showAddAllowanceSheet = false
+        editingAllowanceItem = null
+      },
+      onDelete =
+        editingAllowanceItem?.let { target ->
+          {
+            onSaveSalaryConfig(
+              salary.copy(customAllowances = salary.customAllowances.filterNot { it.id == target.id })
+            )
+            onNotifyToast("Đã xóa phụ cấp \"${target.name}\"")
+            showAddAllowanceSheet = false
+            editingAllowanceItem = null
+          }
+        },
     )
   }
 
@@ -1429,4 +1712,255 @@ private fun BackupPreviewDialog(
       }
     },
   )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CustomAllowanceBottomSheet(
+  initialItem: AllowanceItem?,
+  onDismiss: () -> Unit,
+  onSave: (AllowanceItem) -> Unit,
+  onDelete: (() -> Unit)?,
+) {
+  val sem = LocalSemanticColors.current
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val isNew = initialItem == null
+
+  var name by remember(initialItem) { mutableStateOf(initialItem?.name ?: "") }
+  var category by remember(initialItem) { mutableStateOf(initialItem?.category ?: AllowanceCategory.POSITION) }
+  var digits by remember(initialItem) {
+    mutableStateOf(if (initialItem == null || initialItem.amount == 0L) "" else initialItem.amount.toString())
+  }
+  var prorateByWork by remember(initialItem) { mutableStateOf(initialItem?.prorateByWork ?: true) }
+  var taxable by remember(initialItem) {
+    mutableStateOf(initialItem?.taxable ?: AllowanceCategory.POSITION.defaultTaxable)
+  }
+  var includeInOt by remember(initialItem) { mutableStateOf(initialItem?.includeInOvertimeBase ?: false) }
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = sem.glassSurfaceElevated,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .imePadding()
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Text(
+        text = if (isNew) "Thêm phụ cấp khác & phân loại" else "Chỉnh sửa phụ cấp",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+      )
+
+      // Quick templates
+      Text(
+        text = "Gợi ý nhanh",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        listOf(
+          Triple("Phụ cấp chức vụ", AllowanceCategory.POSITION, true),
+          Triple("Phụ cấp độc hại", AllowanceCategory.HAZARD, false),
+          Triple("Hỗ trợ điện thoại", AllowanceCategory.PHONE_TRAVEL, false),
+          Triple("Phụ cấp nhà trọ", AllowanceCategory.HOUSING_TRANSPORT, true),
+          Triple("Phụ cấp kỹ thuật", AllowanceCategory.TECHNICAL, true),
+          Triple("Hỗ trợ con nhỏ", AllowanceCategory.OTHER, true),
+        ).forEach { (presetName, presetCat, presetTax) ->
+          FilterChip(
+            selected = name == presetName,
+            onClick = {
+              name = presetName
+              category = presetCat
+              taxable = presetTax
+            },
+            label = { Text(presetName) },
+          )
+        }
+      }
+
+      OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Tên khoản phụ cấp") },
+        placeholder = { Text("Ví dụ: Phụ cấp chức vụ, độc hại...") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("custom_allowance_name_input"),
+      )
+
+      Text(
+        text = "Phân loại phụ cấp",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        AllowanceCategory.entries.forEach { cat ->
+          FilterChip(
+            selected = category == cat,
+            onClick = {
+              category = cat
+              if (isNew) taxable = cat.defaultTaxable
+            },
+            label = { Text(cat.label) },
+            modifier = Modifier.testTag("allowance_cat_${cat.name.lowercase()}"),
+          )
+        }
+      }
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        listOf(200_000L, 300_000L, 500_000L, 1_000_000L, 1_500_000L).forEach { preset ->
+          FilterChip(
+            selected = digits.toLongOrNull() == preset,
+            onClick = { digits = preset.toString() },
+            label = { Text(Formatters.formatVnd(preset)) },
+          )
+        }
+      }
+
+      OutlinedTextField(
+        value = digits,
+        onValueChange = { input -> digits = input.filter { it.isDigit() }.take(12) },
+        label = { Text("Số tiền hàng tháng (VND)") },
+        supportingText = {
+          val parsed = digits.toLongOrNull() ?: 0L
+          Text("Hiển thị: ${Formatters.formatVnd(parsed)}")
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().testTag("custom_allowance_amount_input"),
+      )
+
+      Text(
+        text = "Cách tính theo ngày công",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+      )
+      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        SegmentedButton(
+          selected = prorateByWork,
+          onClick = { prorateByWork = true },
+          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+          modifier = Modifier.testTag("allowance_prorate_btn"),
+        ) {
+          Text("Theo tỷ lệ công", maxLines = 1)
+        }
+        SegmentedButton(
+          selected = !prorateByWork,
+          onClick = { prorateByWork = false },
+          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+          modifier = Modifier.testTag("allowance_fixed_btn"),
+        ) {
+          Text("Cố định tháng", maxLines = 1)
+        }
+      }
+
+      Row(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable { taxable = !taxable }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Miễn thuế TNCN", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+          Text(
+            text =
+              if (!taxable) "Khoản này không tính vào thu nhập chịu thuế"
+              else "Khoản này có tính vào thu nhập chịu thuế",
+            style = MaterialTheme.typography.labelSmall,
+            color = sem.subtleText,
+          )
+        }
+        Switch(
+          checked = !taxable,
+          onCheckedChange = { exempt -> taxable = !exempt },
+          modifier = Modifier.testTag("allowance_tax_exempt_switch"),
+        )
+      }
+
+      Row(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable { includeInOt = !includeInOt }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Cộng vào đơn giá tăng ca", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+          Text(
+            text = "Tính chung cùng lương cơ bản khi chia đơn giá OT/giờ",
+            style = MaterialTheme.typography.labelSmall,
+            color = sem.subtleText,
+          )
+        }
+        Switch(
+          checked = includeInOt,
+          onCheckedChange = { includeInOt = it },
+          modifier = Modifier.testTag("allowance_ot_base_switch"),
+        )
+      }
+
+      val parsedAmount = digits.toLongOrNull() ?: 0L
+      val canSave = name.isNotBlank() && parsedAmount > 0L
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (onDelete != null) {
+          OutlinedButton(
+            onClick = onDelete,
+            shape = RoundedCornerShape(GlassTokens.RowRadius),
+            border = BorderStroke(1.dp, sem.deductionNegative.copy(alpha = 0.5f)),
+            modifier = Modifier.height(48.dp).testTag("delete_custom_allowance_modal_btn"),
+          ) {
+            Text("Xóa", color = sem.deductionNegative)
+          }
+        }
+        Button(
+          onClick = {
+            onSave(
+              AllowanceItem(
+                id = initialItem?.id ?: UUID.randomUUID().toString().take(8),
+                name = name.trim(),
+                amount = parsedAmount,
+                taxable = taxable,
+                category = category,
+                prorateByWork = prorateByWork,
+                includeInOvertimeBase = includeInOt,
+              )
+            )
+          },
+          enabled = canSave,
+          shape = RoundedCornerShape(GlassTokens.RowRadius),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("save_custom_allowance_btn"),
+        ) {
+          Text("Lưu phụ cấp", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
 }

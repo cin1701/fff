@@ -167,6 +167,7 @@ data class GeneralConfig(
   val cycleStartDay: Int = 1,
   val payday: Int = 10,
   val annualLeaveQuota: Double = 12.0,
+  val annualLeaveUsedOffset: Double = 0.0,
   val reminderEnabled: Boolean = false,
   val reminderHour: Int = 20,
   val reminderMinute: Int = 0,
@@ -174,12 +175,27 @@ data class GeneralConfig(
   val lastBackupAt: String? = null,
 )
 
+enum class AllowanceCategory(
+  val label: String,
+  val defaultTaxable: Boolean,
+) {
+  POSITION("Chức vụ / Trách nhiệm", defaultTaxable = true),
+  HAZARD("Độc hại / Môi trường", defaultTaxable = false),
+  PHONE_TRAVEL("Điện thoại / Công tác", defaultTaxable = false),
+  HOUSING_TRANSPORT("Nhà ở / Xăng xe", defaultTaxable = true),
+  TECHNICAL("Kỹ thuật / Chứng chỉ", defaultTaxable = true),
+  OTHER("Phụ cấp khác", defaultTaxable = true),
+}
+
 @JsonClass(generateAdapter = true)
 data class AllowanceItem(
   val id: String,
   val name: String,
   val amount: Long,
   val taxable: Boolean = true,
+  val category: AllowanceCategory = AllowanceCategory.OTHER,
+  val prorateByWork: Boolean = true,
+  val includeInOvertimeBase: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -188,8 +204,13 @@ data class SalaryConfig(
   val skillAllowance: Long = 0L,
   val attendanceBonus: Long = 500_000L,
   val mealAllowance: Long = 730_000L,
+  val lunchMealPerDay: Long = 0L,
+  val overtimeMealPerDay: Long = 0L,
+  val overtimeMealMinHours: Double = 2.0,
+  val overtimeMealStrictGreater: Boolean = true,
   val transportAllowance: Long = 300_000L,
   val otherAllowance: Long = 0L,
+  val customAllowances: List<AllowanceItem> = emptyList(),
   val standardWorkDaysMode: StandardWorkDaysMode = StandardWorkDaysMode.FIXED,
   val fixedWorkDays: Int = 26,
   val hoursPerDay: Double = 8.0,

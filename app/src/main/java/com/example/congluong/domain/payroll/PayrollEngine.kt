@@ -39,11 +39,17 @@ object PayrollEngine {
     val hoursPerDay = salaryConfig.hoursPerDay.coerceAtLeast(1.0)
     val dailyRate = salaryConfig.baseSalary.toDouble() / standardDays
     val hourlyRate = dailyRate / hoursPerDay
+    val customOtAllowancesTotal =
+      salaryConfig.customAllowances.filter { it.includeInOvertimeBase }.sumOf { it.amount }
     val otHourlyRate =
-      (salaryConfig.baseSalary + salaryConfig.skillAllowance).toDouble() / standardDays / hoursPerDay
+      (salaryConfig.baseSalary + salaryConfig.skillAllowance + customOtAllowancesTotal).toDouble() /
+        standardDays /
+        hoursPerDay
 
     var dayWorkUnits = 0.0
     var nightWorkUnits = 0.0
+    var workedAttendanceDays = 0.0
+    var qualifiedOtMealDays = 0
     var paidLeaveDays = 0.0
     var dayOtHours = 0.0
     var nightOtHours = 0.0
@@ -52,6 +58,8 @@ object PayrollEngine {
     var dayHolidayHours = 0.0
     var nightHolidayHours = 0.0
     var penaltyLeaveCount = 0
+
+    val otMealMinHours = salaryConfig.overtimeMealMinHours.coerceAtLeast(0.0)
 
     for (date in cycleDates) {
       val rec = attendanceMap[date.toIsoString()] ?: continue
@@ -69,6 +77,11 @@ object PayrollEngine {
         } else {
           dayWorkUnits += rec.workUnits
         }
+        if (rec.workUnits > 0.0) {
+          workedAttendanceDays += rec.workUnits
+        } else if (rec.sundayHours >= 4.0 || rec.holidayHours >= 4.0) {
+          workedAttendanceDays += 1.0
+        }
       }
 
       if (rec.shift == ShiftType.NIGHT) {
@@ -79,6 +92,20 @@ object PayrollEngine {
         dayOtHours += rec.otHours
         daySundayHours += rec.sundayHours
         dayHolidayHours += rec.holidayHours
+      }
+
+      val dailyOtHoursForMeal =
+        rec.otHours +
+          (rec.sundayHours - hoursPerDay).coerceAtLeast(0.0) +
+          (rec.holidayHours - hoursPerDay).coerceAtLeast(0.0)
+      val qualifiesOtMeal =
+        if (salaryConfig.overtimeMealStrictGreater) {
+          dailyOtHoursForMeal > otMealMinHours
+        } else {
+          dailyOtHoursForMeal >= otMealMinHours && dailyOtHoursForMeal > 0.0
+        }
+      if (qualifiesOtMeal) {
+        qualifiedOtMealDays++
       }
     }
 
@@ -99,77 +126,174 @@ object PayrollEngine {
     val ovMeal = lineOverride("meal_allowance")
     val computedMeal = (salaryConfig.mealAllowance * workRatio).roundToLong()
 
+    val ovLunchMeal = lineOverride("lunch_meal_allowance")
+    val computedLunchMeal = (workedAttendanceDays * salaryConfig.lunchMealPerDay).roundToLong()
+
+    val ovOtMeal = lineOverride("ot_meal_allowance")
+    val computedOtMeal = qualifiedOtMealDays * salaryConfig.overtimeMealPerDay
+
+    val otMealOpLabel = if (salaryConfig.overtimeMealStrictGreater) ">" else "≥"
+    val otMealThresholdLabel = Formatters.formatHoursAlways(otMealMinHours)
+
     val ovTransport = lineOverride("transport_allowance")
     val computedTransport = (salaryConfig.transportAllowance * workRatio).roundToLong()
 
     val ovOtherAllow = lineOverride("other_allowance")
     val computedOtherAllow = (salaryConfig.otherAllowance * workRatio).roundToLong()
 
+    val customAllowanceLines =
+      salaryConfig.customAllowances.map { item ->
+        val lineId = "custom_allowance_${item.id}"
+        val ovCustom = lineOverride(lineId)
+        val computedCustom =
+          if (item.prorateByWork) {
+            (item.amount * workRatio).roundToLong()
+          } else if (totalPaidUnits > 0.0) {
+            item.amount
+          } else {
+            0L
+          }
+        val subtitleParts = buildList {
+          add(item.category.label)
+          add(if (item.prorateByWork) "Theo công" else "Cố định")
+          if (!item.taxable) add("Miễn thuế")
+          if (item.includeInOvertimeBase) add("Cộng OT")
+        }
+        PayslipLineItem(
+          id = lineId,
+          group = PayslipGroup.BASE_AND_ALLOWANCE,
+          title = item.name,
+          subtitle = subtitleParts.joinToString(" · "),
+          computedQuantity =
+            if (item.prorateByWork) workRatio * 100
+            else if (totalPaidUnits > 0.0) 100.0
+            else 0.0,
+          quantityUnit = "%",
+          computedAmount = computedCustom,
+          extraHours = ovCustom.extraHours,
+          customAmount = ovCustom.customAmount,
+        )
+      }
+
+    val includeLegacyOtherAllowance =
+      salaryConfig.customAllowances.isEmpty() ||
+        salaryConfig.otherAllowance > 0L ||
+        overrides.containsKey("other_allowance")
+
     val baseLines =
-      listOf(
-        PayslipLineItem(
-          id = "base_work",
-          group = PayslipGroup.BASE_AND_ALLOWANCE,
-          title = "Lương ngày công & Phép hưởng lương",
-          subtitle =
-            "Công chuẩn $standardDays ngày (${Formatters.formatNumber(dailyRate.roundToLong())} ₫/ngày)",
-          computedQuantity = totalPaidUnits,
-          quantityUnit = "công",
-          computedAmount = computedBasePay,
-          extraHours = ovBase.extraHours,
-          customAmount = ovBase.customAmount,
-          supportsExtraHours = true,
-        ),
-        PayslipLineItem(
-          id = "skill_allowance",
-          group = PayslipGroup.BASE_AND_ALLOWANCE,
-          title = "Phụ cấp tay nghề",
-          subtitle =
-            if (salaryConfig.skillAllowance > 0L) {
-              "Tính vào đơn giá OT (${Formatters.formatNumber(otHourlyRate.roundToLong())} ₫/h)"
-            } else {
-              "Tỷ lệ theo công thực tế · Cộng tính tăng ca"
-            },
-          computedQuantity = workRatio * 100,
-          quantityUnit = "%",
-          computedAmount = computedSkill,
-          extraHours = ovSkill.extraHours,
-          customAmount = ovSkill.customAmount,
-        ),
-        PayslipLineItem(
-          id = "meal_allowance",
-          group = PayslipGroup.BASE_AND_ALLOWANCE,
-          title = "Phụ cấp ăn ca",
-          subtitle = "Tỷ lệ theo công thực tế",
-          computedQuantity = workRatio * 100,
-          quantityUnit = "%",
-          computedAmount = computedMeal,
-          extraHours = ovMeal.extraHours,
-          customAmount = ovMeal.customAmount,
-        ),
-        PayslipLineItem(
-          id = "transport_allowance",
-          group = PayslipGroup.BASE_AND_ALLOWANCE,
-          title = "Phụ cấp đi lại / Nhà ở",
-          subtitle = "Tỷ lệ theo công thực tế",
-          computedQuantity = workRatio * 100,
-          quantityUnit = "%",
-          computedAmount = computedTransport,
-          extraHours = ovTransport.extraHours,
-          customAmount = ovTransport.customAmount,
-        ),
-        PayslipLineItem(
-          id = "other_allowance",
-          group = PayslipGroup.BASE_AND_ALLOWANCE,
-          title = "Phụ cấp khác",
-          subtitle = "Chức vụ / Kỹ thuật / Độc hại",
-          computedQuantity = workRatio * 100,
-          quantityUnit = "%",
-          computedAmount = computedOtherAllow,
-          extraHours = ovOtherAllow.extraHours,
-          customAmount = ovOtherAllow.customAmount,
-        ),
-      )
+      buildList {
+        add(
+          PayslipLineItem(
+            id = "base_work",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Lương ngày công & Phép hưởng lương",
+            subtitle =
+              "Công chuẩn $standardDays ngày (${Formatters.formatNumber(dailyRate.roundToLong())} ₫/ngày)",
+            computedQuantity = totalPaidUnits,
+            quantityUnit = "công",
+            computedAmount = computedBasePay,
+            extraHours = ovBase.extraHours,
+            customAmount = ovBase.customAmount,
+            supportsExtraHours = true,
+          )
+        )
+        add(
+          PayslipLineItem(
+            id = "skill_allowance",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Phụ cấp tay nghề",
+            subtitle =
+              if (salaryConfig.skillAllowance > 0L) {
+                "Tính vào đơn giá OT (${Formatters.formatNumber(otHourlyRate.roundToLong())} ₫/h)"
+              } else {
+                "Tỷ lệ theo công thực tế · Cộng tính tăng ca"
+              },
+            computedQuantity = workRatio * 100,
+            quantityUnit = "%",
+            computedAmount = computedSkill,
+            extraHours = ovSkill.extraHours,
+            customAmount = ovSkill.customAmount,
+          )
+        )
+        add(
+          PayslipLineItem(
+            id = "meal_allowance",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Phụ cấp ăn ca",
+            subtitle = "Tỷ lệ theo công thực tế",
+            computedQuantity = workRatio * 100,
+            quantityUnit = "%",
+            computedAmount = computedMeal,
+            extraHours = ovMeal.extraHours,
+            customAmount = ovMeal.customAmount,
+          )
+        )
+        add(
+          PayslipLineItem(
+            id = "lunch_meal_allowance",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Tiền cơm trưa (theo ngày đi làm)",
+            subtitle =
+              if (salaryConfig.lunchMealPerDay > 0L) {
+                "${Formatters.formatHoursAlways(workedAttendanceDays)} ngày × ${Formatters.formatVnd(salaryConfig.lunchMealPerDay)}/ngày"
+              } else {
+                "Chưa đặt mức/ngày · Cấu hình trong Cài đặt"
+              },
+            computedQuantity = workedAttendanceDays,
+            quantityUnit = "ngày",
+            computedAmount = computedLunchMeal,
+            extraHours = ovLunchMeal.extraHours,
+            customAmount = ovLunchMeal.customAmount,
+          )
+        )
+        add(
+          PayslipLineItem(
+            id = "ot_meal_allowance",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Tiền cơm tăng ca",
+            subtitle =
+              if (salaryConfig.overtimeMealPerDay > 0L) {
+                "$qualifiedOtMealDays ngày (OT $otMealOpLabel ${otMealThresholdLabel}h) × ${Formatters.formatVnd(salaryConfig.overtimeMealPerDay)}"
+              } else {
+                "Tính khi tăng ca $otMealOpLabel ${otMealThresholdLabel}h/ngày"
+              },
+            computedQuantity = qualifiedOtMealDays.toDouble(),
+            quantityUnit = "ngày",
+            computedAmount = computedOtMeal,
+            extraHours = ovOtMeal.extraHours,
+            customAmount = ovOtMeal.customAmount,
+          )
+        )
+        add(
+          PayslipLineItem(
+            id = "transport_allowance",
+            group = PayslipGroup.BASE_AND_ALLOWANCE,
+            title = "Phụ cấp đi lại / Nhà ở",
+            subtitle = "Tỷ lệ theo công thực tế",
+            computedQuantity = workRatio * 100,
+            quantityUnit = "%",
+            computedAmount = computedTransport,
+            extraHours = ovTransport.extraHours,
+            customAmount = ovTransport.customAmount,
+          )
+        )
+        if (includeLegacyOtherAllowance) {
+          add(
+            PayslipLineItem(
+              id = "other_allowance",
+              group = PayslipGroup.BASE_AND_ALLOWANCE,
+              title = "Phụ cấp khác",
+              subtitle = "Chức vụ / Kỹ thuật / Độc hại",
+              computedQuantity = workRatio * 100,
+              quantityUnit = "%",
+              computedAmount = computedOtherAllow,
+              extraHours = ovOtherAllow.extraHours,
+              customAmount = ovOtherAllow.customAmount,
+            )
+          )
+        }
+        addAll(customAllowanceLines)
+      }
 
     // --- GROUP 2: OVERTIME & NIGHT (8 RATE LEVELS) ---
     val ovNightAllow = lineOverride("night_allowance")
@@ -409,9 +533,11 @@ object PayrollEngine {
       )
 
     // Tax-exempt calculation:
-    // 1. Meal allowance up to 730,000 VND
+    // 1. Meal allowances up to 730,000 VND
     val mealFinal = baseLines.first { it.id == "meal_allowance" }.finalAmount
-    val exemptMeal = min(mealFinal, 730_000L)
+    val lunchMealFinal = baseLines.first { it.id == "lunch_meal_allowance" }.finalAmount
+    val otMealFinal = baseLines.first { it.id == "ot_meal_allowance" }.finalAmount
+    val exemptMeal = min(mealFinal + lunchMealFinal + otMealFinal, 730_000L)
     // 2. Night shift allowance (+30%) is 100% exempt
     val nightAllowFinal = otLines.first { it.id == "night_allowance" }.finalAmount
     // 3. OT differential above 100% base rate is exempt
@@ -436,7 +562,14 @@ object PayrollEngine {
         }
       }
 
-    val taxExemptIncome = exemptMeal + nightAllowFinal + exemptOtDiff
+    val exemptCustomAllowances =
+      salaryConfig.customAllowances
+        .filter { !it.taxable }
+        .sumOf { item ->
+          baseLines.firstOrNull { it.id == "custom_allowance_${item.id}" }?.finalAmount ?: 0L
+        }
+
+    val taxExemptIncome = exemptMeal + nightAllowFinal + exemptOtDiff + exemptCustomAllowances
     val taxableGross = (grossIncome - taxExemptIncome).coerceAtLeast(0L)
     val insuranceForTax = socialLine.finalAmount + backpayLine.finalAmount
     val pitBreakdown =

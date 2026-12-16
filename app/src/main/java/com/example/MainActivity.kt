@@ -186,6 +186,8 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
                       uiState = uiState,
                       onPreviousMonth = viewModel::previousMonth,
                       onNextMonth = viewModel::nextMonth,
+                      onSaveGeneralConfig = viewModel::saveGeneralConfig,
+                      onNotifyToast = viewModel::notifyMessage,
                       bottomContentPadding = bottomReserve,
                     )
 

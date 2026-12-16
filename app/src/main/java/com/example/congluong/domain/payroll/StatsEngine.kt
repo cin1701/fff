@@ -79,7 +79,8 @@ object StatsEngine {
       }
     }
 
-    val remainingPn = max(0.0, generalConfig.annualLeaveQuota - pnYtd)
+    val totalPnUsed = (pnYtd + generalConfig.annualLeaveUsedOffset).coerceAtLeast(0.0)
+    val remainingPn = max(0.0, generalConfig.annualLeaveQuota - totalPnUsed)
 
     return MonthlyStats(
       monthKey = monthKey,
@@ -94,7 +95,7 @@ object StatsEngine {
       paidLeaveDays = paidLeave,
       unpaidLeaveDays = unpaidLeave,
       annualLeaveUsedInMonth = pnInMonth,
-      annualLeaveUsedYtd = pnYtd,
+      annualLeaveUsedYtd = totalPnUsed,
       annualLeaveRemaining = remainingPn,
       attendancePenaltyDays = penaltyDays,
       grossIncome = payslipResult.grossIncome,

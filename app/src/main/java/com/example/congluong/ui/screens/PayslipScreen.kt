@@ -127,7 +127,7 @@ fun PayslipScreen(
               )
               if (payslip.taxExemptIncome > 0L) {
                 StatusBadge(
-                  text = "Miễn thuế OT ${Formatters.formatVnd(payslip.taxExemptIncome)}",
+                  text = "Miễn thuế ${Formatters.formatVnd(payslip.taxExemptIncome)}",
                   backgroundColor = sem.todaySurface,
                   contentColor = sem.todayText,
                 )
