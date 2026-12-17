@@ -15,12 +15,14 @@ import com.example.congluong.domain.model.MonthKey
 import com.example.congluong.domain.model.MonthlyPayrollOverride
 import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.ShiftType
+import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.PayrollEngine
 import com.example.congluong.domain.payroll.StatsEngine
 import com.example.congluong.domain.payroll.TaxCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -308,5 +310,100 @@ class CongLuongEngineTest {
 
     // Tax exempt includes 400,000 hazard allowance + 62,500 OT differential = 462,500
     assertEquals(462_500L, payslip.taxExemptIncome)
+  }
+
+  @Test
+  fun statsEngine_calculatesFullMonthWithoutOvertimeAndCycleLookupContainsDate() {
+    // 1. Cycle resolution always puts date inside its cycle dates
+    val lateDate = DateKey(2026, 12, 28)
+    val resolvedMonth = Formatters.getCycleMonthForDate(lateDate, cycleStartDay = 26)
+    assertEquals(MonthKey(2027, 1), resolvedMonth)
+    assertTrue(Formatters.getDatesForCycle(resolvedMonth, 26).contains(lateDate))
+
+    // 2. Full-month projection without OT includes base, skill, fixed/lunch meals, custom allowances, attendance bonus
+    val month = MonthKey(2026, 10)
+    val general = GeneralConfig()
+    val salary =
+      SalaryConfig(
+        baseSalary = 10_000_000L,
+        skillAllowance = 1_000_000L,
+        attendanceBonus = 500_000L,
+        mealAllowance = 0L,
+        lunchMealPerDay = 30_000L, // 26 * 30,000 = 780,000
+        overtimeMealPerDay = 25_000L, // NOT counted in non-OT projection
+        transportAllowance = 300_000L,
+        fixedWorkDays = 26,
+        socialInsuranceRate = 0.105, // 1,050,000
+        unionFee = 50_000L,
+        applyPit2026 = true,
+      )
+
+    // Even with empty attendance or with OT attendance, full-month non-OT stats remain consistent
+    val attendanceWithOt =
+      mapOf(
+        "2026-10-01" to DayRecord(date = "2026-10-01", workUnits = 1.0, otHours = 4.0),
+      )
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendanceWithOt, null)
+    val stats = StatsEngine.calculateMonthlyStats(month, general, attendanceWithOt, payslip, salary)
+
+    // Gross full month no OT = 10,000,000 + 1,000,000 + 500,000 + 780,000 + 300,000 = 12,580,000
+    assertEquals(26, stats.standardWorkDays)
+    assertEquals(12_580_000L, stats.fullMonthGrossWithoutOt)
+    // Deductions = 1,050,000 + 50,000 = 1,100,000 (PIT = 0 below 15.5M)
+    assertEquals(1_100_000L, stats.fullMonthDeductionsWithoutOt)
+    assertEquals(11_480_000L, stats.fullMonthNetWithoutOt)
+  }
+
+  @Test
+  fun notificationCheckParser_parsesWorkUnitsAndOvertimeHoursAccurately() {
+    val fullPlusOt = com.example.congluong.notifications.NotificationCheckParser.parse("1 công + 2.5h OT")!!
+    assertEquals(1.0, fullPlusOt.workUnits!!, 0.001)
+    assertEquals(2.5, fullPlusOt.otHours!!, 0.001)
+
+    val halfPlusOt = com.example.congluong.notifications.NotificationCheckParser.parse("0.5 công + 2h OT")!!
+    assertEquals(0.5, halfPlusOt.workUnits!!, 0.001)
+    assertEquals(2.0, halfPlusOt.otHours!!, 0.001)
+
+    val plainHours = com.example.congluong.notifications.NotificationCheckParser.parse("3")!!
+    assertEquals(1.0, plainHours.workUnits!!, 0.001)
+    assertEquals(3.0, plainHours.otHours!!, 0.001)
+
+    val noOt = com.example.congluong.notifications.NotificationCheckParser.parse("không")!!
+    assertEquals(1.0, noOt.workUnits!!, 0.001)
+    assertEquals(0.0, noOt.otHours!!, 0.001)
+
+    val sunday = com.example.congluong.notifications.NotificationCheckParser.parse("CN 10h", isSunday = true)!!
+    assertEquals(10.0, sunday.sundayHours!!, 0.001)
+
+    val existingNight = DayRecord(date = "2026-10-05", shift = ShiftType.NIGHT, otHours = 2.0, note = "Ca 3")
+    val workOnlyKeepOt =
+      com.example.congluong.notifications.NotificationCheckParser.parse(
+        rawInput = "0.5 công",
+        preserveExistingHoursOnWorkOnly = true,
+      )!!
+    assertNull(workOnlyKeepOt.otHours)
+    val appliedWorkOnly =
+      com.example.congluong.notifications.NotificationCheckParser.applyToRecord(
+        dateIso = "2026-10-05",
+        existing = existingNight,
+        selection = workOnlyKeepOt,
+      )
+    assertEquals(0.5, appliedWorkOnly.workUnits, 0.001)
+    assertEquals(2.0, appliedWorkOnly.otHours, 0.001)
+
+    val leavePn = com.example.congluong.notifications.NotificationCheckParser.parse("Nghỉ phép PN")!!
+    assertEquals("PN", leavePn.leaveCode)
+    assertEquals(1.0, leavePn.workUnits!!, 0.001)
+
+    val applied =
+      com.example.congluong.notifications.NotificationCheckParser.applyToRecord(
+        dateIso = "2026-10-05",
+        existing = existingNight,
+        selection = fullPlusOt,
+      )
+    assertEquals(ShiftType.NIGHT, applied.shift)
+    assertEquals("Ca 3", applied.note)
+    assertEquals(1.0, applied.workUnits, 0.001)
+    assertEquals(2.5, applied.otHours, 0.001)
   }
 }

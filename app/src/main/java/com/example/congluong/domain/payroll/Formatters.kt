@@ -48,6 +48,15 @@ object Formatters {
       else -> ""
     }
 
+  fun getCycleMonthForDate(date: DateKey, cycleStartDay: Int): MonthKey {
+    val clampedStart = cycleStartDay.coerceIn(1, 28)
+    return if (clampedStart == 1 || date.day < clampedStart) {
+      date.toMonthKey()
+    } else {
+      date.toMonthKey().next()
+    }
+  }
+
   fun getDatesForCycle(monthKey: MonthKey, cycleStartDay: Int): List<DateKey> {
     val clampedStart = cycleStartDay.coerceIn(1, 28)
     if (clampedStart == 1) {

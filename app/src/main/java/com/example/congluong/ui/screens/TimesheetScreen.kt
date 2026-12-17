@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -124,21 +126,22 @@ fun TimesheetScreen(
   uiState: CongLuongUiState,
   onPreviousMonth: () -> Unit,
   onNextMonth: () -> Unit,
+  onJumpToToday: () -> Unit,
   onOpenHolidayModal: () -> Unit,
   onExportCsv: () -> Unit,
   onRowClick: (TimesheetRowModel, EntryFocusField) -> Unit,
   onPendingScrollHandled: () -> Unit,
   bottomContentPadding: Dp,
   modifier: Modifier = Modifier,
+  listState: LazyListState = rememberLazyListState(),
 ) {
   val sem = LocalSemanticColors.current
-  val listState = rememberLazyListState()
 
-  LaunchedEffect(uiState.pendingScrollDateIso, uiState.timesheetRows) {
+  LaunchedEffect(uiState.pendingScrollDateIso, uiState.selectedMonth, uiState.timesheetRows.size) {
     val target = uiState.pendingScrollDateIso ?: return@LaunchedEffect
     val idx = uiState.timesheetRows.indexOfFirst { it.date.toIsoString() == target }
     if (idx >= 0) {
-      listState.animateScrollToItem(idx)
+      listState.scrollToItem((idx - 1).coerceAtLeast(0))
       onPendingScrollHandled()
     }
   }
@@ -152,6 +155,16 @@ fun TimesheetScreen(
       onNextMonth = onNextMonth,
       metricLabel = "Thực lãnh: ${Formatters.formatVnd(uiState.payslip.netPay)}",
       actions = {
+        IconButton(
+          onClick = onJumpToToday,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("jump_today_btn"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Today,
+            contentDescription = "Về ngày hôm nay",
+            tint = sem.todayText,
+          )
+        }
         IconButton(
           onClick = onOpenHolidayModal,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("open_holidays_btn"),

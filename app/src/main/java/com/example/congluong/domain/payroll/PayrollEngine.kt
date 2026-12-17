@@ -16,6 +16,13 @@ import com.example.congluong.domain.model.StandardWorkDaysMode
 import kotlin.math.min
 import kotlin.math.roundToLong
 
+data class FullMonthProjection(
+  val standardWorkDays: Int,
+  val grossIncome: Long,
+  val totalDeductions: Long,
+  val netPay: Long,
+)
+
 object PayrollEngine {
   fun calculateStandardWorkDays(monthKey: MonthKey, salaryConfig: SalaryConfig): Int {
     return when (salaryConfig.standardWorkDaysMode) {
@@ -25,6 +32,55 @@ object PayrollEngine {
         (1..total).count { day -> !DateKey(monthKey.year, monthKey.month, day).isSunday() }.coerceAtLeast(1)
       }
     }
+  }
+
+  fun calculateFullMonthWithoutOvertime(
+    monthKey: MonthKey,
+    salaryConfig: SalaryConfig,
+  ): FullMonthProjection {
+    val standardDays = calculateStandardWorkDays(monthKey, salaryConfig)
+    val lunchMealFull = salaryConfig.lunchMealPerDay * standardDays
+    val customTotal = salaryConfig.customAllowances.sumOf { it.amount }
+    val gross =
+      salaryConfig.baseSalary +
+        salaryConfig.skillAllowance +
+        salaryConfig.mealAllowance +
+        lunchMealFull +
+        salaryConfig.transportAllowance +
+        salaryConfig.otherAllowance +
+        customTotal +
+        salaryConfig.attendanceBonus
+
+    val social = (salaryConfig.baseSalary * salaryConfig.socialInsuranceRate).roundToLong()
+    val backpayRate =
+      if (salaryConfig.healthInsuranceBackpayEnabled) {
+        if (salaryConfig.healthInsuranceBackpayRate > 0.0) salaryConfig.healthInsuranceBackpayRate else 0.045
+      } else {
+        0.0
+      }
+    val backpay = (salaryConfig.baseSalary * backpayRate).roundToLong()
+    val union = salaryConfig.unionFee
+
+    val exemptMeal = min(salaryConfig.mealAllowance + lunchMealFull, 730_000L)
+    val exemptCustom = salaryConfig.customAllowances.filter { !it.taxable }.sumOf { it.amount }
+    val taxableGross = (gross - exemptMeal - exemptCustom).coerceAtLeast(0L)
+    val pitTax =
+      if (salaryConfig.applyPit2026) {
+        TaxCalculator.calculatePit2026(
+          taxableGrossIncome = taxableGross,
+          insuranceDeductions = social + backpay,
+          dependentsCount = salaryConfig.dependentsCount,
+        ).taxAmount
+      } else {
+        0L
+      }
+    val deductions = social + backpay + union + pitTax
+    return FullMonthProjection(
+      standardWorkDays = standardDays,
+      grossIncome = gross,
+      totalDeductions = deductions,
+      netPay = gross - deductions,
+    )
   }
 
   fun calculatePayslip(

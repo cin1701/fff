@@ -7,6 +7,7 @@ import com.example.congluong.domain.model.LeaveCode
 import com.example.congluong.domain.model.MonthKey
 import com.example.congluong.domain.model.MonthlyStats
 import com.example.congluong.domain.model.PayslipResult
+import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.ShiftType
 import kotlin.math.max
 
@@ -16,6 +17,7 @@ object StatsEngine {
     generalConfig: GeneralConfig,
     attendanceMap: Map<String, DayRecord>,
     payslipResult: PayslipResult,
+    salaryConfig: SalaryConfig = SalaryConfig(),
   ): MonthlyStats {
     val cycleDates = Formatters.getDatesForCycle(monthKey, generalConfig.cycleStartDay)
 
@@ -81,6 +83,7 @@ object StatsEngine {
 
     val totalPnUsed = (pnYtd + generalConfig.annualLeaveUsedOffset).coerceAtLeast(0.0)
     val remainingPn = max(0.0, generalConfig.annualLeaveQuota - totalPnUsed)
+    val fullMonthProjection = PayrollEngine.calculateFullMonthWithoutOvertime(monthKey, salaryConfig)
 
     return MonthlyStats(
       monthKey = monthKey,
@@ -101,6 +104,10 @@ object StatsEngine {
       grossIncome = payslipResult.grossIncome,
       totalDeductions = payslipResult.totalDeductions,
       netPay = payslipResult.netPay,
+      standardWorkDays = fullMonthProjection.standardWorkDays,
+      fullMonthGrossWithoutOt = fullMonthProjection.grossIncome,
+      fullMonthDeductionsWithoutOt = fullMonthProjection.totalDeductions,
+      fullMonthNetWithoutOt = fullMonthProjection.netPay,
     )
   }
 }

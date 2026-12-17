@@ -40,6 +40,10 @@
             android:exported="false" />
 
         <receiver
+            android:name="com.example.congluong.notifications.NotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name="com.example.congluong.notifications.BootReceiver"
             android:exported="true">
             <intent-filter>

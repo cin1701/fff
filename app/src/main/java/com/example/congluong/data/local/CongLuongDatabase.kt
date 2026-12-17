@@ -1,5 +1,6 @@
 package com.example.congluong.data.local
 
+import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -7,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +45,9 @@ interface AttendanceDao {
 
   @Query("SELECT * FROM attendance_days ORDER BY date ASC")
   suspend fun getAllOnce(): List<AttendanceEntity>
+
+  @Query("SELECT * FROM attendance_days WHERE date = :date LIMIT 1")
+  suspend fun getByDateOnce(date: String): AttendanceEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsert(entity: AttendanceEntity)
@@ -127,5 +132,23 @@ abstract class CongLuongDatabase : RoomDatabase() {
     if (attendance.isNotEmpty()) attendanceDao().upsertAll(attendance)
     if (payrollOverrides.isNotEmpty()) payrollOverrideDao().upsertAll(payrollOverrides)
     if (holidayOverrides.isNotEmpty()) holidayOverrideDao().upsertAll(holidayOverrides)
+  }
+
+  companion object {
+    @Volatile private var instance: CongLuongDatabase? = null
+
+    fun getInstance(context: Context): CongLuongDatabase =
+      instance
+        ?: synchronized(this) {
+          instance
+            ?: Room.databaseBuilder(
+              context.applicationContext,
+              CongLuongDatabase::class.java,
+              "congluong.db",
+            )
+              .fallbackToDestructiveMigration()
+              .build()
+              .also { instance = it }
+        }
   }
 }

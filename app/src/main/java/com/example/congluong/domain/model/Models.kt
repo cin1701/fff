@@ -162,6 +162,11 @@ enum class StandardWorkDaysMode {
   CALENDAR_MINUS_SUNDAY,
 }
 
+enum class ReminderMode {
+  COMBINED,
+  SEPARATE,
+}
+
 @JsonClass(generateAdapter = true)
 data class GeneralConfig(
   val cycleStartDay: Int = 1,
@@ -169,8 +174,18 @@ data class GeneralConfig(
   val annualLeaveQuota: Double = 12.0,
   val annualLeaveUsedOffset: Double = 0.0,
   val reminderEnabled: Boolean = false,
+  val reminderMode: ReminderMode = ReminderMode.COMBINED,
   val reminderHour: Int = 20,
   val reminderMinute: Int = 0,
+  val otReminderEnabled: Boolean = true,
+  val otReminderHour: Int = 21,
+  val otReminderMinute: Int = 0,
+  val reminderCustomTitle: String = "",
+  val reminderCustomBody: String = "",
+  val otReminderCustomTitle: String = "",
+  val otReminderCustomBody: String = "",
+  val reminderQuickOtPresets: List<Double> = listOf(1.0, 1.5, 2.0, 2.5, 3.0, 4.0),
+  val reminderDefaultWorkUnits: Double = 1.0,
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val lastBackupAt: String? = null,
 )
@@ -331,4 +346,8 @@ data class MonthlyStats(
   val grossIncome: Long,
   val totalDeductions: Long,
   val netPay: Long,
+  val standardWorkDays: Int = 26,
+  val fullMonthGrossWithoutOt: Long = 0L,
+  val fullMonthDeductionsWithoutOt: Long = 0L,
+  val fullMonthNetWithoutOt: Long = 0L,
 )

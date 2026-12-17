@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -143,6 +144,79 @@ fun StatsScreen(
                 Text(
                   text = Formatters.formatVnd(stats.netPay),
                   style = MonoTabularStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+
+            HorizontalDivider(color = sem.dividerLine)
+
+            Column(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(GlassTokens.RowRadius))
+                  .background(sem.rowDaySurface)
+                  .padding(12.dp)
+                  .testTag("stats_full_month_no_ot_box"),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Lương làm đủ ${stats.standardWorkDays} công (chưa tăng ca)",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "Thu nhập đủ tháng",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = sem.subtleText,
+                )
+                Text(
+                  text = Formatters.formatVnd(stats.fullMonthGrossWithoutOt),
+                  style = MonoTabularStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                  color = sem.incomePositive,
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "Khấu trừ dự kiến (BHXH, thuế)",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = sem.subtleText,
+                )
+                Text(
+                  text = "-${Formatters.formatVnd(stats.fullMonthDeductionsWithoutOt)}",
+                  style = MonoTabularStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                  color = sem.deductionNegative,
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Thực lãnh đủ tháng (chưa OT)",
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = Formatters.formatVnd(stats.fullMonthNetWithoutOt),
+                  style = MonoTabularStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                   color = MaterialTheme.colorScheme.primary,
                 )
               }

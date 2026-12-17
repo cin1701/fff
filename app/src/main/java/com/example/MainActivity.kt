@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,11 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.congluong.domain.calendar.HolidayEngine
+import com.example.congluong.domain.calendar.LunarCalendar
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.HolidayItem
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.notifications.NotificationCheckParser
+import com.example.congluong.notifications.ReminderKind
+import com.example.congluong.notifications.ReminderScheduler
 import com.example.congluong.platform.ExportService
 import com.example.congluong.ui.CongLuongViewModel
 import com.example.congluong.ui.TimesheetRowModel
@@ -46,6 +56,7 @@ import com.example.congluong.ui.components.GlassAtmosphereBackground
 import com.example.congluong.ui.components.GlassNavigationRail
 import com.example.congluong.ui.screens.EntryFocusField
 import com.example.congluong.ui.screens.HolidayLookupSheet
+import com.example.congluong.ui.screens.NotificationQuickCheckSheet
 import com.example.congluong.ui.screens.PayslipScreen
 import com.example.congluong.ui.screens.QuickEntryBottomSheet
 import com.example.congluong.ui.screens.SettingsScreen
@@ -56,29 +67,91 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   private val viewModel: CongLuongViewModel by viewModels()
+  private val pendingQuickCheckPayload = mutableStateOf<Pair<String, ReminderKind>?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    handleQuickCheckIntent(intent)
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       CongLuongTheme(themeMode = uiState.generalConfig.themeMode) {
-        CongLuongAppRoot(viewModel = viewModel)
+        CongLuongAppRoot(
+          viewModel = viewModel,
+          pendingQuickCheckPayload = pendingQuickCheckPayload.value,
+          onConsumeQuickCheck = { pendingQuickCheckPayload.value = null },
+        )
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleQuickCheckIntent(intent)
+  }
+
+  private fun handleQuickCheckIntent(intent: Intent?) {
+    if (intent?.getBooleanExtra(ReminderScheduler.EXTRA_OPEN_QUICK_CHECK, false) == true) {
+      val targetIso =
+        intent.getStringExtra(ReminderScheduler.EXTRA_TARGET_DATE_ISO) ?: DateKey.today().toIsoString()
+      val kindName = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_KIND)
+      val kind = kindName?.let { runCatching { ReminderKind.valueOf(it) }.getOrNull() } ?: ReminderKind.COMBINED
+      pendingQuickCheckPayload.value = targetIso to kind
+      intent.removeExtra(ReminderScheduler.EXTRA_OPEN_QUICK_CHECK)
     }
   }
 }
 
 @Composable
-private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
+private fun CongLuongAppRoot(
+  viewModel: CongLuongViewModel,
+  pendingQuickCheckPayload: Pair<String, ReminderKind>?,
+  onConsumeQuickCheck: () -> Unit,
+) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val timesheetListState = rememberLazyListState()
 
   var selectedTab by rememberSaveable { mutableStateOf(AppTab.TIMESHEET) }
+  var lastActiveDateIso by rememberSaveable { mutableStateOf(DateKey.today().toIsoString()) }
   var editingTarget by remember { mutableStateOf<Pair<TimesheetRowModel, EntryFocusField>?>(null) }
+  var quickCheckTargetIso by rememberSaveable { mutableStateOf<String?>(null) }
+  var quickCheckKindName by rememberSaveable { mutableStateOf(ReminderKind.COMBINED.name) }
   var showHolidayModal by remember { mutableStateOf(false) }
+
+  LaunchedEffect(pendingQuickCheckPayload) {
+    val (iso, kind) = pendingQuickCheckPayload ?: return@LaunchedEffect
+    selectedTab = AppTab.TIMESHEET
+    val parsed = DateKey.parse(iso)
+    if (parsed != null) {
+      viewModel.jumpToHoliday(parsed)
+    } else {
+      viewModel.jumpToToday()
+    }
+    quickCheckTargetIso = iso
+    quickCheckKindName = kind.name
+    onConsumeQuickCheck()
+  }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer =
+      LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_START) {
+          val currentDateIso = DateKey.today().toIsoString()
+          if (currentDateIso != lastActiveDateIso) {
+            lastActiveDateIso = currentDateIso
+            selectedTab = AppTab.TIMESHEET
+            viewModel.jumpToToday()
+          }
+        }
+      }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   LaunchedEffect(Unit) {
     viewModel.toastMessages.collect { msg ->
@@ -142,6 +215,7 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
                       uiState = uiState,
                       onPreviousMonth = viewModel::previousMonth,
                       onNextMonth = viewModel::nextMonth,
+                      onJumpToToday = { viewModel.jumpToToday() },
                       onOpenHolidayModal = { showHolidayModal = true },
                       onExportCsv = {
                         val cycleDates =
@@ -166,6 +240,7 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
                       onRowClick = { row, focusField -> editingTarget = row to focusField },
                       onPendingScrollHandled = viewModel::clearPendingScrollDate,
                       bottomContentPadding = bottomReserve,
+                      listState = timesheetListState,
                     )
 
                   AppTab.PAYSLIP ->
@@ -227,6 +302,40 @@ private fun CongLuongAppRoot(viewModel: CongLuongViewModel) {
           },
           onClear = { dateIso ->
             viewModel.clearDayRecord(dateIso)
+          },
+        )
+      }
+    }
+
+    quickCheckTargetIso?.let { targetIso ->
+      val parsedDate = DateKey.parse(targetIso) ?: DateKey.today()
+      val matchedRow =
+        uiState.timesheetRows.firstOrNull { it.date.toIsoString() == targetIso }
+          ?: TimesheetRowModel(
+            date = parsedDate,
+            lunar = LunarCalendar.convertSolarToLunar(parsedDate),
+            holiday =
+              viewModel.getHolidaysForLookupYear(parsedDate.year).firstOrNull { it.date == parsedDate },
+            record = uiState.attendanceMap[targetIso],
+            isToday = parsedDate == DateKey.today(),
+            isPayday = parsedDate.day == uiState.generalConfig.payday,
+          )
+      val resolvedKind =
+        runCatching { ReminderKind.valueOf(quickCheckKindName) }.getOrDefault(ReminderKind.COMBINED)
+      androidx.compose.runtime.key("quick_check_${targetIso}_$resolvedKind") {
+        NotificationQuickCheckSheet(
+          row = matchedRow,
+          hoursPerDay = uiState.salaryConfig.hoursPerDay,
+          initialKind = resolvedKind,
+          otPresets = uiState.generalConfig.reminderQuickOtPresets,
+          defaultWorkUnits = uiState.generalConfig.reminderDefaultWorkUnits,
+          onDismiss = { quickCheckTargetIso = null },
+          onSave = { record ->
+            viewModel.saveDayRecord(record)
+            viewModel.notifyMessage("Đã lưu: ${NotificationCheckParser.formatSummary(record)}")
+          },
+          onOpenFullEditor = {
+            editingTarget = matchedRow to EntryFocusField.WORK
           },
         )
       }

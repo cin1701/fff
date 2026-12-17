@@ -3,7 +3,6 @@ package com.example.congluong.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.room.Room
 import com.example.congluong.data.backup.BackupManager
 import com.example.congluong.data.backup.BackupPreview
 import com.example.congluong.data.backup.BackupValidationResult
@@ -37,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,17 +103,28 @@ data class CongLuongUiState(
 )
 
 class CongLuongViewModel(application: Application) : AndroidViewModel(application) {
-  private val db =
-    Room.databaseBuilder(application, CongLuongDatabase::class.java, "congluong.db")
-      .fallbackToDestructiveMigration()
-      .build()
+  private val db = CongLuongDatabase.getInstance(application)
   private val configStore = ConfigPreferencesStore(application)
   private val repository = CongLuongRepository(db, configStore)
   private val holidayEngine = HolidayEngine()
 
   private val selectedMonthFlow = MutableStateFlow(MonthKey.current())
-  private val pendingScrollDateFlow = MutableStateFlow<String?>(null)
+  private val pendingScrollDateFlow = MutableStateFlow<String?>(DateKey.today().toIsoString())
   private val backupPreviewFlow = MutableStateFlow<BackupPreview?>(null)
+
+  init {
+    viewModelScope.launch {
+      val general = repository.generalConfig.first()
+      val today = DateKey.today()
+      val targetMonth = Formatters.getCycleMonthForDate(today, general.cycleStartDay)
+      if (selectedMonthFlow.value != targetMonth) {
+        selectedMonthFlow.value = targetMonth
+      }
+      if (pendingScrollDateFlow.value != today.toIsoString()) {
+        pendingScrollDateFlow.value = today.toIsoString()
+      }
+    }
+  }
 
   private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
@@ -224,6 +235,7 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
           generalConfig = general,
           attendanceMap = attendance,
           payslipResult = payslip,
+          salaryConfig = salary,
         )
 
       CongLuongUiState(
@@ -263,8 +275,15 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
     selectedMonthFlow.value = selectedMonthFlow.value.next()
   }
 
+  fun jumpToToday(cycleStartDay: Int = uiState.value.generalConfig.cycleStartDay) {
+    val today = DateKey.today()
+    selectedMonthFlow.value = Formatters.getCycleMonthForDate(today, cycleStartDay)
+    pendingScrollDateFlow.value = today.toIsoString()
+  }
+
   fun jumpToHoliday(date: DateKey) {
-    selectedMonthFlow.value = date.toMonthKey()
+    selectedMonthFlow.value =
+      Formatters.getCycleMonthForDate(date, uiState.value.generalConfig.cycleStartDay)
     pendingScrollDateFlow.value = date.toIsoString()
   }
 
@@ -303,11 +322,9 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
         withContext(Dispatchers.IO) {
           repository.saveGeneralConfig(config)
         }
-        ReminderScheduler.scheduleDaily(
+        ReminderScheduler.scheduleFromConfig(
           context = getApplication(),
-          enabled = config.reminderEnabled,
-          hour = config.reminderHour,
-          minute = config.reminderMinute,
+          config = config,
         )
       } catch (e: Exception) {
         _toastMessages.tryEmit("Không thể lưu cài đặt: ${e.message ?: "Lỗi lưu trữ"}")
@@ -402,11 +419,9 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repository.restoreBackup(preview.payload)
       holidayEngine.clearCache()
-      ReminderScheduler.scheduleDaily(
+      ReminderScheduler.scheduleFromConfig(
         context = getApplication(),
-        enabled = preview.payload.generalConfig.reminderEnabled,
-        hour = preview.payload.generalConfig.reminderHour,
-        minute = preview.payload.generalConfig.reminderMinute,
+        config = preview.payload.generalConfig,
       )
       backupPreviewFlow.value = null
       _toastMessages.tryEmit(

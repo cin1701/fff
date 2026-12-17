@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Percent
@@ -89,10 +90,12 @@ import com.example.congluong.data.backup.BackupPreview
 import com.example.congluong.domain.model.AllowanceCategory
 import com.example.congluong.domain.model.AllowanceItem
 import com.example.congluong.domain.model.GeneralConfig
+import com.example.congluong.domain.model.ReminderMode
 import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.StandardWorkDaysMode
 import com.example.congluong.domain.model.ThemeMode
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
 import com.example.congluong.ui.CongLuongUiState
 import com.example.congluong.ui.components.FrostedScreenHeader
@@ -113,7 +116,7 @@ private enum class SettingsSection(
   OVERTIME_RATES("Hệ số Tăng ca & Ca đêm", "8 mức hệ số ngày, đêm, Chủ nhật, Lễ", Icons.Rounded.Percent),
   DEDUCTIONS_TAX("Khấu trừ & Thuế TNCN", "BHXH 10,5%, truy thu BHYT, thuế 2026", Icons.Rounded.ReceiptLong),
   LEAVE_BACKUP("Phép năm & Sao lưu JSON", "Hạn mức phép, gửi Gmail, khôi phục dữ liệu", Icons.Rounded.Backup),
-  REMINDER("Nhắc chấm công hàng ngày", "Bật thông báo và khung giờ nhắc mỗi ngày", Icons.Rounded.NotificationsActive),
+  REMINDER("Hết giờ làm & Hỏi tăng ca", "Nhắc hết ngày công, hỏi tăng ca và tích nhanh số giờ", Icons.Rounded.NotificationsActive),
 }
 
 private sealed class SettingEditModal {
@@ -146,9 +149,22 @@ private sealed class SettingEditModal {
   ) : SettingEditModal()
 
   data class ReminderTime(
+    val title: String,
+    val subtitle: String,
     val hour: Int,
     val minute: Int,
+    val presets: List<Pair<Int, Int>>,
     val onSave: (Int, Int) -> Unit,
+  ) : SettingEditModal()
+
+  data class NotificationContent(
+    val modalTitle: String,
+    val defaultTitleHint: String,
+    val defaultBodyHint: String,
+    val currentTitle: String,
+    val currentBody: String,
+    val titlePresets: List<String>,
+    val onSave: (String, String) -> Unit,
   ) : SettingEditModal()
 }
 
@@ -310,10 +326,15 @@ fun SettingsScreen(
             SettingsCategoryItemCard(
               section = SettingsSection.REMINDER,
               summary =
-                if (general.reminderEnabled) {
-                  "Đang bật · Nhắc lúc %02d:%02d mỗi ngày".format(general.reminderHour, general.reminderMinute)
+                if (!general.reminderEnabled) {
+                  "Đang tắt · Tùy chọn gộp/tách và sửa nội dung thông báo"
+                } else if (general.reminderMode == ReminderMode.SEPARATE) {
+                  val otSummary =
+                    if (general.otReminderEnabled) " · OT %02d:%02d".format(general.otReminderHour, general.otReminderMinute)
+                    else ""
+                  "Tách riêng · Công %02d:%02d$otSummary".format(general.reminderHour, general.reminderMinute)
                 } else {
-                  "Đang tắt · Chạm để bật nhắc chấm công"
+                  "Gộp chung · Nhắc lúc %02d:%02d mỗi ngày".format(general.reminderHour, general.reminderMinute)
                 },
               onClick = { currentSection = SettingsSection.REMINDER },
             )
@@ -1151,14 +1172,14 @@ fun SettingsScreen(
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                   Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSwitchRow(
-                      title = "Bật nhắc chấm công hàng ngày",
-                      subtitle = "Gửi thông báo tự động đúng khung giờ đã chọn",
+                      title = "Bật thông báo nhắc chấm công",
+                      subtitle = "Tự động nhắc và cho phép tích nhanh ngày công, số giờ ngay từ thông báo",
                       checked = general.reminderEnabled,
                       testTag = "switch_reminder",
                       onCheckedChange = { turnOn ->
                         if (!turnOn) {
                           onSaveGeneralConfig(general.copy(reminderEnabled = false))
-                          onNotifyToast("Đã tắt nhắc chấm công hàng ngày")
+                          onNotifyToast("Đã tắt thông báo nhắc chấm công")
                         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                           PackageManager.PERMISSION_GRANTED
@@ -1167,7 +1188,7 @@ fun SettingsScreen(
                         } else {
                           onSaveGeneralConfig(general.copy(reminderEnabled = true))
                           onNotifyToast(
-                            "Đã bật nhắc chấm công lúc %02d:%02d".format(general.reminderHour, general.reminderMinute)
+                            "Đã bật thông báo lúc %02d:%02d".format(general.reminderHour, general.reminderMinute)
                           )
                         }
                       },
@@ -1175,44 +1196,434 @@ fun SettingsScreen(
 
                     SettingsDivider()
 
-                    SettingsValueRow(
-                      icon = Icons.Rounded.Schedule,
-                      title = "Khung giờ nhắc chấm công",
-                      subtitle = "Chạm để chọn giờ & phút nhắc nhở",
-                      value = "%02d:%02d".format(general.reminderHour, general.reminderMinute),
-                      valueColor = MaterialTheme.colorScheme.primary,
-                      onClick = {
-                        activeEditModal =
-                          SettingEditModal.ReminderTime(
-                            hour = general.reminderHour,
-                            minute = general.reminderMinute,
-                            onSave = { h, m ->
-                              onSaveGeneralConfig(general.copy(reminderHour = h, reminderMinute = m))
-                              onNotifyToast("Đã đặt giờ nhắc lúc %02d:%02d".format(h, m))
-                            },
-                          )
-                      },
+                    Column(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Text(
+                        text = "Kiểu thông báo Ngày công & Tăng ca",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                        fontWeight = FontWeight.Medium,
+                      )
+                      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                          selected = general.reminderMode == ReminderMode.COMBINED,
+                          onClick = {
+                            onSaveGeneralConfig(general.copy(reminderMode = ReminderMode.COMBINED))
+                            onNotifyToast("Đã chuyển sang gộp 1 thông báo Công & Tăng ca")
+                          },
+                          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                          modifier = Modifier.testTag("reminder_mode_combined"),
+                        ) {
+                          Text("Gộp lại (1 TB)", maxLines = 1)
+                        }
+                        SegmentedButton(
+                          selected = general.reminderMode == ReminderMode.SEPARATE,
+                          onClick = {
+                            onSaveGeneralConfig(general.copy(reminderMode = ReminderMode.SEPARATE))
+                            onNotifyToast("Đã tách riêng thông báo Ngày công và Tăng ca")
+                          },
+                          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                          modifier = Modifier.testTag("reminder_mode_separate"),
+                        ) {
+                          Text("Tách riêng (2 TB)", maxLines = 1)
+                        }
+                      }
+                      Text(
+                        text =
+                          if (general.reminderMode == ReminderMode.COMBINED) {
+                            "Gửi 1 thông báo khi hết ngày công để hỏi tăng ca và tích luôn cả công lẫn giờ OT."
+                          } else {
+                            "Gửi 2 thông báo độc lập: 1 thông báo chốt ngày công khi tan ca và 1 thông báo riêng hỏi tăng ca."
+                          },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = sem.subtleText,
+                      )
+                    }
+                  }
+                }
+              }
+
+              if (general.reminderMode == ReminderMode.COMBINED) {
+                item {
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Giờ thông báo (Gộp Công & Tăng ca)",
+                        subtitle = "Chạm để chỉnh giờ gửi thông báo mỗi ngày",
+                        value = "%02d:%02d".format(general.reminderHour, general.reminderMinute),
+                        valueColor = MaterialTheme.colorScheme.primary,
+                        testTag = "reminder_combined_time_row",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.ReminderTime(
+                              title = "Chọn giờ thông báo gộp",
+                              subtitle = "Thời điểm kết thúc ngày công để hỏi tăng ca và tích giờ",
+                              hour = general.reminderHour,
+                              minute = general.reminderMinute,
+                              presets = listOf(17 to 0, 17 to 30, 18 to 0, 20 to 0, 21 to 0, 22 to 0),
+                              onSave = { h, m ->
+                                onSaveGeneralConfig(general.copy(reminderHour = h, reminderMinute = m))
+                                onNotifyToast("Đã đặt giờ thông báo gộp lúc %02d:%02d".format(h, m))
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Edit,
+                        title = "Sửa tiêu đề & nội dung thông báo",
+                        subtitle =
+                          general.reminderCustomTitle.ifBlank { "Hết ngày công hôm nay · Có tăng ca không? (Mặc định)" },
+                        value = if (general.reminderCustomTitle.isBlank() && general.reminderCustomBody.isBlank()) "Mặc định" else "Đã sửa",
+                        valueColor =
+                          if (general.reminderCustomTitle.isNotBlank() || general.reminderCustomBody.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                          } else {
+                            sem.subtleText
+                          },
+                        testTag = "edit_combined_notif_content",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.NotificationContent(
+                              modalTitle = "Sửa thông báo Gộp Công & Tăng ca",
+                              defaultTitleHint = "Hết ngày công hôm nay · Có tăng ca không?",
+                              defaultBodyHint = "Chọn nhanh ngày công và số giờ tăng ca ngay trên thông báo.",
+                              currentTitle = general.reminderCustomTitle,
+                              currentBody = general.reminderCustomBody,
+                              titlePresets =
+                                listOf(
+                                  "Hết ngày công · Có tăng ca không?",
+                                  "Tan ca rồi! Chốt công & giờ OT hôm nay",
+                                  "Nhắc chấm công & tăng ca cuối ngày",
+                                ),
+                              onSave = { newTitle, newBody ->
+                                onSaveGeneralConfig(
+                                  general.copy(
+                                    reminderCustomTitle = newTitle,
+                                    reminderCustomBody = newBody,
+                                  )
+                                )
+                                onNotifyToast("Đã cập nhật nội dung thông báo")
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        OutlinedButton(
+                          onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                              ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                              PackageManager.PERMISSION_GRANTED
+                            ) {
+                              notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                              ReminderScheduler.showReminderNow(context, ReminderKind.COMBINED)
+                              onNotifyToast("Đã gửi thông báo gộp Công & Tăng ca thử nghiệm!")
+                            }
+                          },
+                          shape = RoundedCornerShape(GlassTokens.RowRadius),
+                          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_reminder_btn"),
+                        ) {
+                          Text("Gửi thông báo gộp thử nghiệm")
+                        }
+                      }
+                    }
+                  }
+                }
+              } else {
+                // SEPARATE Mode: Card A (Work Notification) + Card B (Overtime Notification)
+                item {
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      Text(
+                        text = "1. Thông báo Ngày công",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                      )
+
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Giờ nhắc Ngày công",
+                        subtitle = "Nhắc chốt 1 công, 0.5 công hoặc nghỉ phép khi tan ca",
+                        value = "%02d:%02d".format(general.reminderHour, general.reminderMinute),
+                        valueColor = MaterialTheme.colorScheme.primary,
+                        testTag = "reminder_work_time_row",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.ReminderTime(
+                              title = "Chọn giờ nhắc Ngày công",
+                              subtitle = "Thường là giờ tan ca hành chính (vd: 17:00, 17:30)",
+                              hour = general.reminderHour,
+                              minute = general.reminderMinute,
+                              presets = listOf(16 to 30, 17 to 0, 17 to 30, 18 to 0, 19 to 0),
+                              onSave = { h, m ->
+                                onSaveGeneralConfig(general.copy(reminderHour = h, reminderMinute = m))
+                                onNotifyToast("Đã đặt giờ nhắc Ngày công lúc %02d:%02d".format(h, m))
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Edit,
+                        title = "Sửa nội dung thông báo Ngày công",
+                        subtitle =
+                          general.reminderCustomTitle.ifBlank { "Hết ca làm · Chốt ngày công hôm nay (Mặc định)" },
+                        value = if (general.reminderCustomTitle.isBlank() && general.reminderCustomBody.isBlank()) "Mặc định" else "Đã sửa",
+                        valueColor =
+                          if (general.reminderCustomTitle.isNotBlank() || general.reminderCustomBody.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                          } else {
+                            sem.subtleText
+                          },
+                        testTag = "edit_work_notif_content",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.NotificationContent(
+                              modalTitle = "Sửa thông báo Ngày công",
+                              defaultTitleHint = "Hết ca làm · Chốt ngày công hôm nay",
+                              defaultBodyHint = "Hôm nay bạn đi làm đủ ngày công, 0.5 công hay nghỉ phép?",
+                              currentTitle = general.reminderCustomTitle,
+                              currentBody = general.reminderCustomBody,
+                              titlePresets =
+                                listOf(
+                                  "Hết ca làm · Chốt ngày công hôm nay",
+                                  "Đến giờ chấm ngày công rồi!",
+                                  "Hôm nay bạn đi làm đủ công không?",
+                                ),
+                              onSave = { newTitle, newBody ->
+                                onSaveGeneralConfig(
+                                  general.copy(
+                                    reminderCustomTitle = newTitle,
+                                    reminderCustomBody = newBody,
+                                  )
+                                )
+                                onNotifyToast("Đã cập nhật thông báo Ngày công")
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        OutlinedButton(
+                          onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                              ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                              PackageManager.PERMISSION_GRANTED
+                            ) {
+                              notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                              ReminderScheduler.showReminderNow(context, ReminderKind.WORK_ONLY)
+                              onNotifyToast("Đã gửi thông báo Ngày công thử nghiệm!")
+                            }
+                          },
+                          shape = RoundedCornerShape(GlassTokens.RowRadius),
+                          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_work_reminder_btn"),
+                        ) {
+                          Text("Gửi thử thông báo Ngày công")
+                        }
+                      }
+                    }
+                  }
+                }
+
+                item {
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      Text(
+                        text = "2. Thông báo Tăng ca (riêng)",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = sem.paydayText,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                      )
+
+                      SettingsSwitchRow(
+                        title = "Bật thông báo hỏi tăng ca riêng",
+                        subtitle = "Gửi riêng một thông báo hỏi có tăng ca không & tích số giờ OT",
+                        checked = general.otReminderEnabled,
+                        testTag = "switch_ot_reminder",
+                        onCheckedChange = { on ->
+                          onSaveGeneralConfig(general.copy(otReminderEnabled = on))
+                          onNotifyToast(if (on) "Đã bật thông báo Tăng ca riêng" else "Đã tắt thông báo Tăng ca riêng")
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Giờ nhắc Tăng ca",
+                        subtitle = "Thường đặt sau giờ tan ca tăng ca (vd: 20:00, 21:00)",
+                        value = "%02d:%02d".format(general.otReminderHour, general.otReminderMinute),
+                        valueColor = sem.paydayText,
+                        testTag = "reminder_ot_time_row",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.ReminderTime(
+                              title = "Chọn giờ nhắc Tăng ca",
+                              subtitle = "Thời điểm hỏi hôm nay bạn có tăng ca mấy giờ",
+                              hour = general.otReminderHour,
+                              minute = general.otReminderMinute,
+                              presets = listOf(19 to 30, 20 to 0, 20 to 30, 21 to 0, 21 to 30, 22 to 0),
+                              onSave = { h, m ->
+                                onSaveGeneralConfig(general.copy(otReminderHour = h, otReminderMinute = m))
+                                onNotifyToast("Đã đặt giờ nhắc Tăng ca lúc %02d:%02d".format(h, m))
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      SettingsValueRow(
+                        icon = Icons.Rounded.Edit,
+                        title = "Sửa nội dung thông báo Tăng ca",
+                        subtitle =
+                          general.otReminderCustomTitle.ifBlank { "Thông báo tăng ca · Có tăng ca không? (Mặc định)" },
+                        value = if (general.otReminderCustomTitle.isBlank() && general.otReminderCustomBody.isBlank()) "Mặc định" else "Đã sửa",
+                        valueColor =
+                          if (general.otReminderCustomTitle.isNotBlank() || general.otReminderCustomBody.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                          } else {
+                            sem.subtleText
+                          },
+                        testTag = "edit_ot_notif_content",
+                        onClick = {
+                          activeEditModal =
+                            SettingEditModal.NotificationContent(
+                              modalTitle = "Sửa thông báo Tăng ca",
+                              defaultTitleHint = "Thông báo tăng ca · Có tăng ca không?",
+                              defaultBodyHint = "Chọn nhanh số giờ tăng ca hôm nay ngay trên thông báo.",
+                              currentTitle = general.otReminderCustomTitle,
+                              currentBody = general.otReminderCustomBody,
+                              titlePresets =
+                                listOf(
+                                  "Hôm nay bạn có tăng ca không?",
+                                  "Hết giờ tăng ca · Tích số giờ OT",
+                                  "Nhắc ghi nhận giờ tăng ca hôm nay",
+                                ),
+                              onSave = { newTitle, newBody ->
+                                onSaveGeneralConfig(
+                                  general.copy(
+                                    otReminderCustomTitle = newTitle,
+                                    otReminderCustomBody = newBody,
+                                  )
+                                )
+                                onNotifyToast("Đã cập nhật thông báo Tăng ca")
+                              },
+                            )
+                        },
+                      )
+
+                      SettingsDivider()
+
+                      Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        OutlinedButton(
+                          onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                              ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                              PackageManager.PERMISSION_GRANTED
+                            ) {
+                              notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                              ReminderScheduler.showReminderNow(context, ReminderKind.OVERTIME_ONLY)
+                              onNotifyToast("Đã gửi thông báo Tăng ca thử nghiệm!")
+                            }
+                          },
+                          shape = RoundedCornerShape(GlassTokens.RowRadius),
+                          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_ot_reminder_btn"),
+                        ) {
+                          Text("Gửi thử thông báo Tăng ca")
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Card 3: Customize default work unit & quick OT hour options shown on notification
+              item {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    Text(
+                      text = "Tùy chỉnh nút tích nhanh trên thông báo",
+                      style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                      fontWeight = FontWeight.Bold,
                     )
 
-                    SettingsDivider()
-
-                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                      OutlinedButton(
-                        onClick = {
-                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                            PackageManager.PERMISSION_GRANTED
-                          ) {
-                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                          } else {
-                            ReminderScheduler.showReminderNow(context)
-                            onNotifyToast("Đã gửi thông báo nhắc chấm công thử nghiệm!")
-                          }
-                        },
-                        shape = RoundedCornerShape(GlassTokens.RowRadius),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_reminder_btn"),
+                    Text(
+                      text = "Mức ngày công mặc định khi tích 1 chạm",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = sem.subtleText,
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                      SegmentedButton(
+                        selected = general.reminderDefaultWorkUnits == 1.0,
+                        onClick = { onSaveGeneralConfig(general.copy(reminderDefaultWorkUnits = 1.0)) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.testTag("notif_default_work_1"),
                       ) {
-                        Text("Gửi thông báo thử nghiệm ngay")
+                        Text("1 công (Đủ ngày)", maxLines = 1)
+                      }
+                      SegmentedButton(
+                        selected = general.reminderDefaultWorkUnits == 0.5,
+                        onClick = { onSaveGeneralConfig(general.copy(reminderDefaultWorkUnits = 0.5)) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.testTag("notif_default_work_05"),
+                      ) {
+                        Text("0.5 công (Nửa ngày)", maxLines = 1)
+                      }
+                    }
+
+                    Text(
+                      text = "Các mốc giờ tăng ca hiển thị sẵn để chọn",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = sem.subtleText,
+                    )
+                    val availableOtOptions = listOf(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      availableOtOptions.forEach { hr ->
+                        val active = general.reminderQuickOtPresets.contains(hr)
+                        FilterChip(
+                          selected = active,
+                          onClick = {
+                            val current = general.reminderQuickOtPresets.toMutableList()
+                            if (active) {
+                              if (current.size > 1) {
+                                current.remove(hr)
+                                onSaveGeneralConfig(general.copy(reminderQuickOtPresets = current.sorted()))
+                              } else {
+                                onNotifyToast("Cần giữ ít nhất 1 mốc giờ tăng ca")
+                              }
+                            } else {
+                              current.add(hr)
+                              onSaveGeneralConfig(general.copy(reminderQuickOtPresets = current.distinct().sorted()))
+                            }
+                          },
+                          label = { Text("${Formatters.formatHoursAlways(hr)}h") },
+                          modifier = Modifier.testTag("notif_preset_ot_${hr}"),
+                        )
                       }
                     }
                   }
@@ -1616,14 +2027,14 @@ private fun SettingEditBottomSheet(
         is SettingEditModal.ReminderTime -> {
           var hourTxt by remember(modal) { mutableStateOf("%02d".format(modal.hour)) }
           var minTxt by remember(modal) { mutableStateOf("%02d".format(modal.minute)) }
-          Text("Chọn khung giờ nhắc chấm công", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-          Text("Chọn nhanh khung giờ hoặc nhập trực tiếp", style = MaterialTheme.typography.bodyMedium, color = sem.subtleText)
+          Text(modal.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+          Text(modal.subtitle, style = MaterialTheme.typography.bodyMedium, color = sem.subtleText)
 
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            listOf(17 to 30, 18 to 0, 20 to 0, 21 to 0, 22 to 0).forEach { (h, m) ->
+            modal.presets.forEach { (h, m) ->
               FilterChip(
                 selected = hourTxt.toIntOrNull() == h && minTxt.toIntOrNull() == m,
                 onClick = {
@@ -1665,6 +2076,75 @@ private fun SettingEditBottomSheet(
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("modal_save_btn"),
           ) {
             Text("Lưu giờ nhắc", fontWeight = FontWeight.Bold)
+          }
+        }
+
+        is SettingEditModal.NotificationContent -> {
+          var customTitle by remember(modal) { mutableStateOf(modal.currentTitle) }
+          var customBody by remember(modal) { mutableStateOf(modal.currentBody) }
+          Text(modal.modalTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+          Text(
+            text = "Để trống để dùng nội dung tự động theo ngày thường / Chủ nhật / Lễ.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = sem.subtleText,
+          )
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            modal.titlePresets.forEach { preset ->
+              FilterChip(
+                selected = customTitle == preset,
+                onClick = { customTitle = preset },
+                label = { Text(preset) },
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = customTitle,
+            onValueChange = { customTitle = it },
+            label = { Text("Tiêu đề thông báo") },
+            placeholder = { Text(modal.defaultTitleHint) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("notif_custom_title_input"),
+          )
+
+          OutlinedTextField(
+            value = customBody,
+            onValueChange = { customBody = it },
+            label = { Text("Nội dung lời nhắc") },
+            placeholder = { Text(modal.defaultBodyHint) },
+            minLines = 2,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth().testTag("notif_custom_body_input"),
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = {
+                modal.onSave("", "")
+                onDismiss()
+              },
+              shape = RoundedCornerShape(GlassTokens.RowRadius),
+              modifier = Modifier.height(48.dp).testTag("notif_reset_default_btn"),
+            ) {
+              Text("Mặc định")
+            }
+            Button(
+              onClick = {
+                modal.onSave(customTitle.trim(), customBody.trim())
+                onDismiss()
+              },
+              shape = RoundedCornerShape(GlassTokens.RowRadius),
+              modifier = Modifier.weight(1f).height(48.dp).testTag("modal_save_btn"),
+            ) {
+              Text("Lưu thông báo", fontWeight = FontWeight.Bold)
+            }
           }
         }
       }
