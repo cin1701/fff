@@ -406,4 +406,180 @@ class CongLuongEngineTest {
     assertEquals(1.0, applied.workUnits, 0.001)
     assertEquals(2.5, applied.otHours, 0.001)
   }
+
+  @Test
+  fun laborRights2026_calculatorsMatchStatutoryRules() {
+    val rights = com.example.congluong.domain.payroll.LaborRights2026
+    assertEquals(15, rights.summaryItems.size)
+
+    // Probation salary min 85% (coerces below 85% up to 85%)
+    assertEquals(8_500_000L, rights.calculateProbationSalary(10_000_000L, 0.70))
+    assertEquals(9_000_000L, rights.calculateProbationSalary(10_000_000L, 0.90))
+
+    // Insurance breakdown 10.5% employee / 21.5% employer
+    val ins = rights.calculateInsuranceBreakdown(10_000_000L)
+    assertEquals(1_050_000L, ins.employeeAmount)
+    assertEquals(2_150_000L, ins.employerAmount)
+    assertEquals(3_200_000L, ins.totalAmount)
+
+    // Annual leave quota with +1 day per 5 seniority years
+    assertEquals(12, rights.calculateAnnualLeaveQuota(12, 4))
+    assertEquals(13, rights.calculateAnnualLeaveQuota(12, 5))
+    assertEquals(16, rights.calculateAnnualLeaveQuota(14, 12))
+
+    // Severance allowance: 1/2 month per year without BHTN
+    assertEquals(15_000_000L, rights.calculateSeveranceAllowance(10_000_000L, 3.0))
+
+    // Unemployment benefit: <12 months ineligible; 12..36 -> 3 months; 48 -> 4 months; 180 -> capped at 12 months
+    assertFalse(rights.calculateUnemploymentBenefit(10_000_000L, 11).eligible)
+    val u3 = rights.calculateUnemploymentBenefit(10_000_000L, 36)
+    assertTrue(u3.eligible)
+    assertEquals(6_000_000L, u3.monthlyBenefit)
+    assertEquals(3, u3.eligibleMonths)
+    assertEquals(18_000_000L, u3.totalEstimatedBenefit)
+
+    val u4 = rights.calculateUnemploymentBenefit(10_000_000L, 48)
+    assertEquals(4, u4.eligibleMonths)
+
+    val uCap = rights.calculateUnemploymentBenefit(10_000_000L, 180)
+    assertEquals(12, uCap.eligibleMonths)
+    assertEquals(72_000_000L, uCap.totalEstimatedBenefit)
+
+    // Maternity: 6 months avg salary + 2x reference level (default 2,340,000)
+    val mat = rights.calculateMaternityBenefit(8_000_000L)
+    assertEquals(6, mat.femaleLeaveMonths)
+    assertEquals(4_680_000L, mat.lumpSumAllowance)
+    assertEquals(52_680_000L, mat.totalFemaleBenefit)
+  }
+
+  @Test
+  fun payrollAndStats_supportPersonalPaidLeaveProbationEmployerInsuranceAndOtLimits() {
+    // NK, NT, NC are paid personal leave codes with no attendance penalty
+    assertTrue(LeaveCode.NK.isPaid && !LeaveCode.NK.affectsAttendanceBonus)
+    assertTrue(LeaveCode.NT.isPaid && !LeaveCode.NT.affectsAttendanceBonus)
+    assertTrue(LeaveCode.NC.isPaid && !LeaveCode.NC.affectsAttendanceBonus)
+    assertEquals(3, LeaveCode.NK.maxPaidDays)
+    assertEquals(3, LeaveCode.NT.maxPaidDays)
+    assertEquals(1, LeaveCode.NC.maxPaidDays)
+
+    val month = MonthKey(2026, 6)
+    val general = GeneralConfig(annualLeaveQuota = 12.0)
+    val salary =
+      SalaryConfig(
+        baseSalary = 10_400_000L, // Official base for insurance (21.5% = 2,236,000)
+        fixedWorkDays = 26,
+        hoursPerDay = 8.0,
+        attendanceBonus = 500_000L,
+        mealAllowance = 0L,
+        transportAllowance = 0L,
+        probationEnabled = true,
+        probationRate = 0.85, // Effective base = 8,840,000 -> daily 340,000
+        annualOtCapHours = 200,
+      )
+    val attendance =
+      mapOf(
+        "2026-05-10" to DayRecord(date = "2026-05-10", workUnits = 1.0, otHours = 15.0),
+        "2026-06-01" to DayRecord(date = "2026-06-01", workUnits = 1.0, otHours = 20.0),
+        "2026-06-02" to DayRecord(date = "2026-06-02", workUnits = 1.0, leaveCode = LeaveCode.NK.code),
+        "2026-06-03" to DayRecord(date = "2026-06-03", workUnits = 1.0, leaveCode = LeaveCode.NC.code),
+      )
+
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, null)
+    val stats = StatsEngine.calculateMonthlyStats(month, general, attendance, payslip, salary)
+
+    // Personal paid leave does not penalize attendance bonus
+    assertFalse(payslip.lostAttendanceBonus)
+    assertEquals(0, stats.attendancePenaltyDays)
+    // Paid personal leave does NOT deduct from annual leave (PN)
+    assertEquals(12.0, stats.annualLeaveRemaining, 0.001)
+
+    // Probation rate applied to effective base salary
+    assertTrue(payslip.isProbationActive)
+    assertEquals(8_840_000L, payslip.effectiveBaseSalary)
+    assertEquals(340_000.0, payslip.dailyRate, 0.01)
+
+    // Employer insurance 21.5% is informational and NOT added to employee totalDeductions
+    assertEquals(2_236_000L, payslip.employerInsuranceAmount)
+    assertEquals(payslip.employerInsuranceAmount, stats.employerInsuranceAmount)
+    assertEquals(payslip.grossIncome - payslip.totalDeductions, payslip.netPay)
+    assertFalse(payslip.lines.any { it.id == "employer_insurance" })
+
+    // Monthly & YTD OT tracking
+    assertEquals(20.0, stats.otHoursInMonth, 0.001)
+    assertEquals(35.0, stats.otHoursYtd, 0.001)
+    assertEquals(40.0, stats.monthlyOtCapHours, 0.001)
+    assertEquals(200.0, stats.annualOtCapHours, 0.001)
+  }
+
+  @Test
+  fun payslipTableBuilder_filtersEmptyRowsGroupsLeavesAndReconcilesTotals() {
+    val month = MonthKey(2026, 11)
+    val general = GeneralConfig()
+    val salary =
+      SalaryConfig(
+        baseSalary = 10_400_000L, // 400,000/day
+        skillAllowance = 0L, // unconfigured -> hidden
+        mealAllowance = 0L, // unconfigured -> hidden
+        lunchMealPerDay = 30_000L,
+        overtimeMealPerDay = 0L, // unconfigured -> hidden
+        transportAllowance = 460_000L,
+        otherAllowance = 0L, // hidden
+        attendanceBonus = 250_000L,
+        customAllowances =
+          listOf(
+            AllowanceItem(id = "housing", name = "Hỗ trợ Nhà ở", amount = 460_000L, prorateByWork = false),
+          ),
+        fixedWorkDays = 26,
+        hoursPerDay = 8.0,
+        socialInsuranceRate = 0.105,
+        unionFee = 40_000L,
+        healthInsuranceBackpayEnabled = false, // hidden
+        applyPit2026 = true,
+      )
+    val attendance =
+      mapOf(
+        "2026-11-02" to DayRecord(date = "2026-11-02", workUnits = 1.0, otHours = 2.0),
+        "2026-11-03" to DayRecord(date = "2026-11-03", workUnits = 1.0, leaveCode = LeaveCode.NK.code),
+        "2026-11-04" to DayRecord(date = "2026-11-04", workUnits = 1.0, leaveCode = LeaveCode.PN.code),
+      )
+    // Override other_earnings -> must appear even though computed is 0
+    val override = MonthlyPayrollOverride("2026-11", mapOf("other_earnings" to LineOverride(customAmount = 100_000L)))
+
+    val payslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, override)
+    val table = com.example.congluong.domain.payroll.PayslipTableBuilder.build(payslip, general, salary, attendance)
+
+    // Summary rows include official worked days vs 26 standard days, wedding/funeral leave, and annual leave (no KP row)
+    assertEquals(26, table.standardWorkDays)
+    assertTrue(table.summaryRows.any { it.label == "Ngày công chính thức" && it.value == "1 / 26 ngày" })
+    assertTrue(table.summaryRows.any { it.label == "Phép cưới / Phép tang" && it.value == "1 ngày" })
+    assertTrue(table.summaryRows.any { it.label == "Phép năm / Phép lễ" && it.value == "1 ngày" })
+    assertFalse(table.summaryRows.any { it.label == "Không phép" })
+
+    // Hidden zero/unconfigured rows stay absent
+    assertFalse(table.salaryRows.any { it.sourceLine.id == "skill_allowance" })
+    assertFalse(table.otherRows.any { it.sourceLine.id == "ot_meal_allowance" })
+    assertFalse(table.otherRows.any { it.sourceLine.id == "ot_holiday_day" })
+    assertFalse(table.deductionRows.any { it.sourceLine.id == "health_backpay" })
+    assertFalse(table.deductionRows.any { it.sourceLine.id == "pit_tax" })
+
+    // Salary section includes custom allowance + attendance bonus
+    assertTrue(table.salaryRows.any { it.label == "Hỗ trợ Nhà ở" && it.amount == 460_000L && it.fullAmount == 460_000L })
+    assertTrue(table.salaryRows.any { it.sourceLine.id == "attendance_bonus" && it.amount == 250_000L && it.fullAmount == 250_000L })
+
+    // Other section includes active OT (fullAmount = null), lunch meal (26 * 30,000 = 780,000), and overridden other_earnings
+    assertTrue(table.otherRows.any { it.sourceLine.id == "ot_weekday_day" && it.label.contains("x 1.5") && it.fullAmount == null })
+    assertTrue(table.otherRows.any { it.sourceLine.id == "lunch_meal_allowance" && it.fullAmount == 780_000L })
+    assertTrue(table.otherRows.any { it.sourceLine.id == "other_earnings" && it.isOverridden && it.amount == 100_000L })
+
+    // Exact total reconciliation for both actual and full 26-day columns
+    assertEquals(table.salaryRows.sumOf { it.amount }, table.totalSalaryBase)
+    assertEquals(11_570_000L, table.fullTotalSalaryBase) // 10.4M + 460k + 460k + 250k
+    assertEquals(table.totalSalaryBase + table.otherRows.sumOf { it.amount }, table.grossIncome)
+    assertEquals(payslip.grossIncome, table.grossIncome)
+    assertEquals(12_350_000L, table.fullGrossIncome) // + 780k lunch meal
+    assertEquals(payslip.totalDeductions, table.totalDeductions)
+    assertEquals(1_132_000L, table.fullTotalDeductions) // 1,092,000 BH + 40,000 union
+    assertEquals(payslip.netPay, table.netPay)
+    assertEquals(11_218_000L, table.fullNetPay)
+  }
 }

@@ -19,6 +19,7 @@ import kotlin.math.roundToLong
 data class FullMonthProjection(
   val standardWorkDays: Int,
   val grossIncome: Long,
+  val pitTaxAmount: Long = 0L,
   val totalDeductions: Long,
   val netPay: Long,
 )
@@ -39,10 +40,16 @@ object PayrollEngine {
     salaryConfig: SalaryConfig,
   ): FullMonthProjection {
     val standardDays = calculateStandardWorkDays(monthKey, salaryConfig)
+    val effectiveBase =
+      if (salaryConfig.probationEnabled) {
+        LaborRights2026.calculateProbationSalary(salaryConfig.baseSalary, salaryConfig.probationRate)
+      } else {
+        salaryConfig.baseSalary
+      }
     val lunchMealFull = salaryConfig.lunchMealPerDay * standardDays
     val customTotal = salaryConfig.customAllowances.sumOf { it.amount }
     val gross =
-      salaryConfig.baseSalary +
+      effectiveBase +
         salaryConfig.skillAllowance +
         salaryConfig.mealAllowance +
         lunchMealFull +
@@ -78,6 +85,7 @@ object PayrollEngine {
     return FullMonthProjection(
       standardWorkDays = standardDays,
       grossIncome = gross,
+      pitTaxAmount = pitTax,
       totalDeductions = deductions,
       netPay = gross - deductions,
     )
@@ -93,12 +101,18 @@ object PayrollEngine {
     val cycleDates = Formatters.getDatesForCycle(monthKey, generalConfig.cycleStartDay)
     val standardDays = calculateStandardWorkDays(monthKey, salaryConfig)
     val hoursPerDay = salaryConfig.hoursPerDay.coerceAtLeast(1.0)
-    val dailyRate = salaryConfig.baseSalary.toDouble() / standardDays
+    val effectiveBase =
+      if (salaryConfig.probationEnabled) {
+        LaborRights2026.calculateProbationSalary(salaryConfig.baseSalary, salaryConfig.probationRate)
+      } else {
+        salaryConfig.baseSalary
+      }
+    val dailyRate = effectiveBase.toDouble() / standardDays
     val hourlyRate = dailyRate / hoursPerDay
     val customOtAllowancesTotal =
       salaryConfig.customAllowances.filter { it.includeInOvertimeBase }.sumOf { it.amount }
     val otHourlyRate =
-      (salaryConfig.baseSalary + salaryConfig.skillAllowance + customOtAllowancesTotal).toDouble() /
+      (effectiveBase + salaryConfig.skillAllowance + customOtAllowancesTotal).toDouble() /
         standardDays /
         hoursPerDay
 
@@ -242,7 +256,12 @@ object PayrollEngine {
           PayslipLineItem(
             id = "base_work",
             group = PayslipGroup.BASE_AND_ALLOWANCE,
-            title = "Lương ngày công & Phép hưởng lương",
+            title =
+              if (salaryConfig.probationEnabled) {
+                "Lương ngày công (Thử việc ${(salaryConfig.probationRate.coerceIn(0.85, 1.0) * 100).roundToLong()}%)"
+              } else {
+                "Lương ngày công & Phép hưởng lương"
+              },
             subtitle =
               "Công chuẩn $standardDays ngày (${Formatters.formatNumber(dailyRate.roundToLong())} ₫/ngày)",
             computedQuantity = totalPaidUnits,
@@ -679,6 +698,12 @@ object PayrollEngine {
     val deductionLines = listOf(socialLine, backpayLine, unionLine, pitLine, otherDedLine)
     val totalDeductions = deductionLines.sumOf { it.finalAmount }
     val netPay = grossIncome - totalDeductions
+    val employerInsuranceAmount =
+      if (hasActivity) {
+        (salaryConfig.baseSalary * salaryConfig.employerInsuranceRate.coerceAtLeast(0.0)).roundToLong()
+      } else {
+        0L
+      }
 
     return PayslipResult(
       monthKey = monthKey,
@@ -697,6 +722,9 @@ object PayrollEngine {
       netPay = netPay,
       pitTaxAmount = pitLine.finalAmount,
       lostAttendanceBonus = lostAttendanceBonus,
+      employerInsuranceAmount = employerInsuranceAmount,
+      isProbationActive = salaryConfig.probationEnabled,
+      effectiveBaseSalary = effectiveBase,
     )
   }
 }

@@ -35,6 +35,10 @@ data class CongLuongSemanticColors(
   val warningText: Color,
   val subtleText: Color,
   val dividerLine: Color,
+  val tableBorder: Color,
+  val tableHeaderSurface: Color,
+  val tableNetHighlightSurface: Color,
+  val tableNetHighlightText: Color,
 )
 
 val LightSemanticColors =
@@ -62,6 +66,10 @@ val LightSemanticColors =
     warningText = Color(0xFFC2410C),
     subtleText = Color(0xFF475569),
     dividerLine = Color(0xFFE2E8F0),
+    tableBorder = Color(0xFF94A3B8),
+    tableHeaderSurface = Color(0xFFF1F5F9),
+    tableNetHighlightSurface = Color(0xFFFDE047),
+    tableNetHighlightText = Color(0xFF0F172A),
   )
 
 val DarkSemanticColors =
@@ -89,6 +97,10 @@ val DarkSemanticColors =
     warningText = Color(0xFFFDBA74),
     subtleText = Color(0xFF94A3B8),
     dividerLine = Color(0xFF2E3A4F),
+    tableBorder = Color(0xFF475569),
+    tableHeaderSurface = Color(0xFF263348),
+    tableNetHighlightSurface = Color(0xFFFACC15),
+    tableNetHighlightText = Color(0xFF0F172A),
   )
 
 val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }

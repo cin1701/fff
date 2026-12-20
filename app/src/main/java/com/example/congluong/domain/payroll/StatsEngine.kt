@@ -69,14 +69,18 @@ object StatsEngine {
       }
     }
 
-    // Calculate PN used across the entire calendar year of monthKey.year
+    // Calculate PN used and OT hours YTD across the entire calendar year of monthKey.year
     var pnYtd = 0.0
+    var otYtd = 0.0
     val yearPrefix = "%04d-".format(monthKey.year)
     for ((dateIso, rec) in attendanceMap) {
-      if (dateIso.startsWith(yearPrefix) && rec.leaveCode == LeaveCode.PN.code) {
+      if (dateIso.startsWith(yearPrefix)) {
         val parsed = DateKey.parse(dateIso)
         if (parsed != null && parsed.month <= monthKey.month) {
-          pnYtd += if (rec.workUnits > 0.0) rec.workUnits else 1.0
+          if (rec.leaveCode == LeaveCode.PN.code) {
+            pnYtd += if (rec.workUnits > 0.0) rec.workUnits else 1.0
+          }
+          otYtd += rec.otHours
         }
       }
     }
@@ -108,6 +112,11 @@ object StatsEngine {
       fullMonthGrossWithoutOt = fullMonthProjection.grossIncome,
       fullMonthDeductionsWithoutOt = fullMonthProjection.totalDeductions,
       fullMonthNetWithoutOt = fullMonthProjection.netPay,
+      otHoursInMonth = dayOt + nightOt,
+      otHoursYtd = otYtd,
+      monthlyOtCapHours = LaborRights2026.MONTHLY_OT_CAP_HOURS,
+      annualOtCapHours = salaryConfig.annualOtCapHours.coerceAtLeast(1).toDouble(),
+      employerInsuranceAmount = payslipResult.employerInsuranceAmount,
     )
   }
 }

@@ -44,6 +44,7 @@ import com.example.congluong.domain.calendar.LunarCalendar
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.HolidayItem
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.domain.payroll.PayslipTableBuilder
 import com.example.congluong.notifications.NotificationCheckParser
 import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
@@ -56,6 +57,7 @@ import com.example.congluong.ui.components.GlassAtmosphereBackground
 import com.example.congluong.ui.components.GlassNavigationRail
 import com.example.congluong.ui.screens.EntryFocusField
 import com.example.congluong.ui.screens.HolidayLookupSheet
+import com.example.congluong.ui.screens.LaborRights2026Sheet
 import com.example.congluong.ui.screens.NotificationQuickCheckSheet
 import com.example.congluong.ui.screens.PayslipScreen
 import com.example.congluong.ui.screens.QuickEntryBottomSheet
@@ -122,6 +124,7 @@ private fun CongLuongAppRoot(
   var quickCheckTargetIso by rememberSaveable { mutableStateOf<String?>(null) }
   var quickCheckKindName by rememberSaveable { mutableStateOf(ReminderKind.COMBINED.name) }
   var showHolidayModal by remember { mutableStateOf(false) }
+  var showLaborRightsSheet by remember { mutableStateOf(false) }
 
   LaunchedEffect(pendingQuickCheckPayload) {
     val (iso, kind) = pendingQuickCheckPayload ?: return@LaunchedEffect
@@ -250,9 +253,42 @@ private fun CongLuongAppRoot(
                       onNextMonth = viewModel::nextMonth,
                       onSaveLineOverride = viewModel::savePayslipLineOverride,
                       onResetLineOverride = viewModel::resetPayslipLineOverride,
-                      onExportPdf = { ExportService.sharePayslipPdf(context, uiState.payslip) },
-                      onExportPng = { ExportService.sharePayslipPng(context, uiState.payslip) },
-                      onPrint = { ExportService.printPayslip(context, uiState.payslip) },
+                      onChangeViewMode = { mode ->
+                        viewModel.saveGeneralConfig(uiState.generalConfig.copy(payslipViewMode = mode))
+                      },
+                      onExportPdf = {
+                        val mode = uiState.generalConfig.payslipViewMode
+                        val table =
+                          PayslipTableBuilder.build(
+                            uiState.payslip,
+                            uiState.generalConfig,
+                            uiState.salaryConfig,
+                            uiState.attendanceMap,
+                          )
+                        ExportService.sharePayslipPdf(context, uiState.payslip, mode, table)
+                      },
+                      onExportPng = {
+                        val mode = uiState.generalConfig.payslipViewMode
+                        val table =
+                          PayslipTableBuilder.build(
+                            uiState.payslip,
+                            uiState.generalConfig,
+                            uiState.salaryConfig,
+                            uiState.attendanceMap,
+                          )
+                        ExportService.sharePayslipPng(context, uiState.payslip, mode, table)
+                      },
+                      onPrint = {
+                        val mode = uiState.generalConfig.payslipViewMode
+                        val table =
+                          PayslipTableBuilder.build(
+                            uiState.payslip,
+                            uiState.generalConfig,
+                            uiState.salaryConfig,
+                            uiState.attendanceMap,
+                          )
+                        ExportService.printPayslip(context, uiState.payslip, mode, table)
+                      },
                       bottomContentPadding = bottomReserve,
                     )
 
@@ -263,6 +299,7 @@ private fun CongLuongAppRoot(
                       onNextMonth = viewModel::nextMonth,
                       onSaveGeneralConfig = viewModel::saveGeneralConfig,
                       onNotifyToast = viewModel::notifyMessage,
+                      onOpenLaborRights = { showLaborRightsSheet = true },
                       bottomContentPadding = bottomReserve,
                     )
 
@@ -281,6 +318,7 @@ private fun CongLuongAppRoot(
                       onConfirmRestore = viewModel::confirmRestoreBackup,
                       onDismissBackupPreview = viewModel::dismissBackupPreview,
                       onNotifyToast = viewModel::notifyMessage,
+                      onOpenLaborRights = { showLaborRightsSheet = true },
                       bottomContentPadding = bottomReserve,
                     )
                 }
@@ -351,6 +389,13 @@ private fun CongLuongAppRoot(
         },
         onAddCustomHoliday = viewModel::saveCustomHoliday,
         onDismiss = { showHolidayModal = false },
+      )
+    }
+
+    if (showLaborRightsSheet) {
+      LaborRights2026Sheet(
+        uiState = uiState,
+        onDismiss = { showLaborRightsSheet = false },
       )
     }
   }

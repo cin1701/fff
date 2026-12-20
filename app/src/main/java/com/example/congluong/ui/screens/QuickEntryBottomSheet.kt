@@ -25,8 +25,10 @@ import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Weekend
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -38,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -99,6 +102,18 @@ fun QuickEntryBottomSheet(
   var selectedLeave by remember(row.date) { mutableStateOf(LeaveCode.fromCode(existing.leaveCode)) }
   var noteText by remember(row.date) { mutableStateOf(existing.note) }
 
+  val isSunday = row.date.isSunday()
+  val isHoliday = row.holiday != null
+  val weekdayLabel = Formatters.shortWeekdayVi(row.date)
+  val formattedDate = "%02d/%02d/%04d".format(row.date.day, row.date.month, row.date.year)
+  val parsedOtValue = otText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+  val parsedSunValue = sunText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+  val parsedHolValue = holText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+
+  var pendingRecordToSave by remember(row.date) { mutableStateOf<DayRecord?>(null) }
+  var mismatchMessages by remember(row.date) { mutableStateOf<List<String>>(emptyList()) }
+  var mismatchFocusTab by remember(row.date) { mutableStateOf<EntryFocusField?>(null) }
+
   fun hideSheetThen(afterHidden: () -> Unit) {
     focusManager.clearFocus(force = true)
     scope.launch {
@@ -114,25 +129,51 @@ fun QuickEntryBottomSheet(
     }
   }
 
-  fun buildAndSave() {
-    if (isSubmitting) return
-    isSubmitting = true
+  fun buildCurrentRecord(): DayRecord {
     val units = workText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
     val ot = otText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
     val sun = sunText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
     val hol = holText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-    val record =
-      DayRecord(
-        date = row.date.toIsoString(),
-        shift = shift,
-        workUnits = units,
-        otHours = ot,
-        sundayHours = sun,
-        holidayHours = hol,
-        leaveCode = selectedLeave?.code,
-        note = noteText.trim(),
-      )
+    return DayRecord(
+      date = row.date.toIsoString(),
+      shift = shift,
+      workUnits = units,
+      otHours = ot,
+      sundayHours = sun,
+      holidayHours = hol,
+      leaveCode = selectedLeave?.code,
+      note = noteText.trim(),
+    )
+  }
+
+  fun commitSave(record: DayRecord) {
+    if (isSubmitting) return
+    isSubmitting = true
     hideSheetThen { onSave(record) }
+  }
+
+  fun buildAndSave() {
+    if (isSubmitting) return
+    val record = buildCurrentRecord()
+    val warnings = mutableListOf<String>()
+    var focusTab: EntryFocusField? = null
+    if (!isSunday && record.sundayHours > 0.0) {
+      warnings +=
+        "Bạn đang nhập ${Formatters.formatHoursOrUnits(record.sundayHours)}h Chủ nhật (CN) vào $weekdayLabel, $formattedDate (không phải ngày Chủ nhật)."
+      focusTab = EntryFocusField.SUNDAY
+    }
+    if (!isHoliday && record.holidayHours > 0.0) {
+      warnings +=
+        "Bạn đang nhập ${Formatters.formatHoursOrUnits(record.holidayHours)}h Làm lễ (Lễ) vào $weekdayLabel, $formattedDate (không phải ngày Lễ trên lịch)."
+      if (focusTab == null) focusTab = EntryFocusField.HOLIDAY
+    }
+    if (warnings.isNotEmpty()) {
+      pendingRecordToSave = record
+      mismatchMessages = warnings
+      mismatchFocusTab = focusTab
+    } else {
+      commitSave(record)
+    }
   }
 
   ModalBottomSheet(
@@ -296,7 +337,7 @@ fun QuickEntryBottomSheet(
             )
 
             Text(
-              text = "Mã nghỉ phép (PN, PL hưởng lương · VR, PB, KP trừ chuyên cần)",
+              text = "Mã nghỉ phép (PN, PL, NK 3ng, NT 3ng, NC 1ng hưởng lương · VR, PB, KP trừ CC)",
               style = MaterialTheme.typography.labelMedium,
               color = sem.subtleText,
             )
@@ -324,7 +365,7 @@ fun QuickEntryBottomSheet(
                       },
                       label = {
                         Text(
-                          text = "${code.code} · ${if (code.isPaid) "Hưởng lương" else "Trừ CC"}",
+                          text = "${code.code} · ${code.shortLabel}",
                           maxLines = 1,
                           overflow = TextOverflow.Ellipsis,
                         )
@@ -386,6 +427,28 @@ fun QuickEntryBottomSheet(
               else "Hệ số ngày Chủ nhật 200%",
             accentColor = sem.paydayText,
           ) {
+            if (!isSunday) {
+              MismatchWarningBanner(
+                message =
+                  if (parsedSunValue > 0.0)
+                    "Ngày $formattedDate là $weekdayLabel, không phải Chủ nhật! Bạn đang nhập ${Formatters.formatHoursOrUnits(parsedSunValue)}h vào mục CN."
+                  else
+                    "Ngày $formattedDate là $weekdayLabel (ngày thường), không phải Chủ nhật. Nếu tăng ca ngày thường, hãy nhập ở tab T.Ca.",
+                actionLabel =
+                  if (parsedSunValue > 0.0) "Chuyển ${Formatters.formatHoursOrUnits(parsedSunValue)}h sang T.Ca"
+                  else null,
+                onActionClick =
+                  if (parsedSunValue > 0.0) {
+                    {
+                      otText = formatPlainDecimal(parsedOtValue + parsedSunValue)
+                      sunText = ""
+                      activeTab = EntryFocusField.OT
+                    }
+                  } else null,
+                testTag = "warning_not_sunday_banner",
+              )
+            }
+
             PresetHoursGrid(
               hoursList = listOf("0", "4", "8", "10", "12"),
               currentText = sunText,
@@ -400,6 +463,7 @@ fun QuickEntryBottomSheet(
               label = { Text("Giờ làm Chủ nhật (h)") },
               placeholder = { Text("Ví dụ: 8 hoặc 12") },
               singleLine = true,
+              isError = !isSunday && parsedSunValue > 0.0,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               modifier = Modifier.fillMaxWidth().testTag("input_sunday_hours"),
             )
@@ -414,6 +478,17 @@ fun QuickEntryBottomSheet(
               else "Hệ số ngày Lễ 300%",
             accentColor = sem.holidayText,
           ) {
+            if (!isHoliday) {
+              MismatchWarningBanner(
+                message =
+                  if (parsedHolValue > 0.0)
+                    "Ngày $formattedDate ($weekdayLabel) không phải ngày Lễ trên lịch! Bạn đang nhập ${Formatters.formatHoursOrUnits(parsedHolValue)}h vào mục Lễ."
+                  else
+                    "Ngày $formattedDate ($weekdayLabel) không phải ngày Lễ trên lịch. Hãy kiểm tra trước khi nhập.",
+                testTag = "warning_not_holiday_banner",
+              )
+            }
+
             PresetHoursGrid(
               hoursList = listOf("0", "4", "8", "10", "12"),
               currentText = holText,
@@ -428,6 +503,7 @@ fun QuickEntryBottomSheet(
               label = { Text("Giờ làm Ngày lễ (h)") },
               placeholder = { Text("Ví dụ: 8 hoặc 12") },
               singleLine = true,
+              isError = !isHoliday && parsedHolValue > 0.0,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
               modifier = Modifier.fillMaxWidth().testTag("input_holiday_hours"),
             )
@@ -476,6 +552,116 @@ fun QuickEntryBottomSheet(
           modifier = Modifier.weight(1f).height(48.dp).testTag("save_day_btn"),
         ) {
           Text("Lưu chấm công", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
+
+  pendingRecordToSave?.let { record ->
+    AlertDialog(
+      onDismissRequest = { pendingRecordToSave = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Rounded.WarningAmber,
+          contentDescription = null,
+          tint = sem.warningText,
+        )
+      },
+      title = {
+        Text(
+          text = "Cảnh báo nhập sai ngày",
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          mismatchMessages.forEach { msg ->
+            Text(
+              text = "• $msg",
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+          Text(
+            text = "Bạn có chắc chắn muốn lưu chấm công vào ngày này không?",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = sem.warningText,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            pendingRecordToSave = null
+            commitSave(record)
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_mismatch_save_btn"),
+        ) {
+          Text("Vẫn lưu", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            pendingRecordToSave = null
+            mismatchFocusTab?.let { activeTab = it }
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_mismatch_save_btn"),
+        ) {
+          Text("Quay lại sửa")
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun MismatchWarningBanner(
+  message: String,
+  actionLabel: String? = null,
+  onActionClick: (() -> Unit)? = null,
+  testTag: String,
+) {
+  val sem = LocalSemanticColors.current
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag(testTag),
+    shape = RoundedCornerShape(12.dp),
+    color = sem.warningSurface,
+    border = BorderStroke(1.dp, sem.warningText.copy(alpha = 0.45f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.WarningAmber,
+          contentDescription = null,
+          tint = sem.warningText,
+          modifier = Modifier.padding(top = 2.dp).size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = message,
+          style = MaterialTheme.typography.bodySmall,
+          fontWeight = FontWeight.Medium,
+          color = sem.warningText,
+        )
+      }
+      if (actionLabel != null && onActionClick != null) {
+        OutlinedButton(
+          onClick = onActionClick,
+          border = BorderStroke(1.dp, sem.warningText.copy(alpha = 0.5f)),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("move_sunday_to_ot_btn"),
+        ) {
+          Text(
+            text = actionLabel,
+            color = sem.warningText,
+            fontWeight = FontWeight.SemiBold,
+          )
         }
       }
     }

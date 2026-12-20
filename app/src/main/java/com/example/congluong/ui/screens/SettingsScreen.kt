@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Percent
@@ -95,6 +96,7 @@ import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.StandardWorkDaysMode
 import com.example.congluong.domain.model.ThemeMode
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.domain.payroll.LaborRights2026
 import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
 import com.example.congluong.ui.CongLuongUiState
@@ -178,6 +180,7 @@ fun SettingsScreen(
   onConfirmRestore: () -> Unit,
   onDismissBackupPreview: () -> Unit,
   onNotifyToast: (String) -> Unit,
+  onOpenLaborRights: () -> Unit = {},
   bottomContentPadding: Dp,
   modifier: Modifier = Modifier,
 ) {
@@ -496,6 +499,37 @@ fun SettingsScreen(
                           )
                       },
                     )
+
+                    SettingsDivider()
+
+                    Column(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Text(
+                        text = "Giới hạn làm thêm giờ (OT) trong năm",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                      )
+                      Text(
+                        text = "Cảnh báo trong Thống kê khi vượt 40 giờ/tháng hoặc trần năm",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = sem.subtleText,
+                      )
+                      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        val caps = listOf(200 to "200 giờ (Chuẩn)", 300 to "300 giờ (Đặc thù)")
+                        caps.forEachIndexed { idx, (capHours, label) ->
+                          SegmentedButton(
+                            selected = salary.annualOtCapHours == capHours,
+                            onClick = { onSaveSalaryConfig(salary.copy(annualOtCapHours = capHours)) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = caps.size),
+                            modifier = Modifier.testTag("ot_cap_${capHours}_btn"),
+                          ) {
+                            Text(label, maxLines = 1, fontSize = 12.sp)
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -522,6 +556,39 @@ fun SettingsScreen(
                           )
                       },
                     )
+
+                    SettingsDivider()
+
+                    val probationMinSalary =
+                      LaborRights2026.calculateProbationSalary(salary.baseSalary, salary.probationRate)
+                    SettingsSwitchRow(
+                      title = "Chế độ lương thử việc (≥ 85%)",
+                      subtitle =
+                        if (salary.probationEnabled)
+                          "Đang áp dụng ${(salary.probationRate * 100).roundToLong()}% · ${Formatters.formatVnd(probationMinSalary)}/tháng"
+                        else "Bật nếu đang trong thời gian thử việc (tối thiểu 85% lương chính thức)",
+                      checked = salary.probationEnabled,
+                      testTag = "switch_probation_mode",
+                      onCheckedChange = { enabled ->
+                        onSaveSalaryConfig(salary.copy(probationEnabled = enabled))
+                      },
+                    )
+                    if (salary.probationEnabled) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        val rates = listOf(0.85 to "85%", 0.90 to "90%", 0.95 to "95%")
+                        rates.forEach { (rate, label) ->
+                          FilterChip(
+                            selected = kotlin.math.abs(salary.probationRate - rate) < 0.005,
+                            onClick = { onSaveSalaryConfig(salary.copy(probationRate = rate)) },
+                            label = { Text(label) },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("probation_rate_$label"),
+                          )
+                        }
+                      }
+                    }
 
                     SettingsDivider()
 
@@ -1075,6 +1142,47 @@ fun SettingsScreen(
                         ) {
                           Icon(Icons.Rounded.Add, contentDescription = "Tăng người phụ thuộc")
                         }
+                      }
+                    }
+
+                    SettingsDivider()
+
+                    val employerInsAmount = (salary.baseSalary * salary.employerInsuranceRate).roundToLong()
+                    Column(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                      verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                            text = "Đóng BH phía công ty (${Formatters.formatHoursAlways(salary.employerInsuranceRate * 100)}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                          )
+                          Text(
+                            text = "Tham khảo · không trừ vào lương thực nhận của bạn",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sem.subtleText,
+                          )
+                        }
+                        Text(
+                          text = Formatters.formatVnd(employerInsAmount),
+                          style = MonoTabularStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                          color = MaterialTheme.colorScheme.primary,
+                        )
+                      }
+                      OutlinedButton(
+                        onClick = onOpenLaborRights,
+                        shape = RoundedCornerShape(GlassTokens.RowRadius),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_labor_rights_settings_btn"),
+                      ) {
+                        Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Tra cứu & Tính quyền lợi NLĐ 2026")
                       }
                     }
                   }

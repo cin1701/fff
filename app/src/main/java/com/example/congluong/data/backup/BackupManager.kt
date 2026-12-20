@@ -9,6 +9,7 @@ import com.example.congluong.domain.model.HolidayOverride
 import com.example.congluong.domain.model.LineOverride
 import com.example.congluong.domain.model.MonthKey
 import com.example.congluong.domain.model.MonthlyPayrollOverride
+import com.example.congluong.domain.model.PayslipViewMode
 import com.example.congluong.domain.model.SalaryConfig
 import com.example.congluong.domain.model.ShiftType
 import com.example.congluong.domain.model.StandardWorkDaysMode
@@ -130,6 +131,11 @@ object BackupManager {
         else -> ThemeMode.SYSTEM
       }
 
+    val payslipViewModeStr = (genMap["payslipViewMode"] as? String) ?: "CARD"
+    val payslipViewMode =
+      if (payslipViewModeStr.equals("TABLE", ignoreCase = true)) PayslipViewMode.TABLE
+      else PayslipViewMode.CARD
+
     val generalConfig =
       GeneralConfig(
         cycleStartDay = (genMap["cycleStartDay"] as? Number)?.toInt() ?: 1,
@@ -149,6 +155,7 @@ object BackupManager {
             ?: timeParts.getOrNull(1)?.toIntOrNull()
             ?: 0,
         themeMode = themeMode,
+        payslipViewMode = payslipViewMode,
         lastBackupAt = genMap["lastBackupAt"] as? String,
       )
 

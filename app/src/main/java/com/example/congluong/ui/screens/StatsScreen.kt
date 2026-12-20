@@ -28,8 +28,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
@@ -78,6 +80,7 @@ fun StatsScreen(
   onNextMonth: () -> Unit,
   onSaveGeneralConfig: (GeneralConfig) -> Unit,
   onNotifyToast: (String) -> Unit,
+  onOpenLaborRights: () -> Unit = {},
   bottomContentPadding: Dp,
   modifier: Modifier = Modifier,
 ) {
@@ -423,6 +426,136 @@ fun StatsScreen(
           }
         }
       }
+
+      // OT Statutory Limit Tracker (40h/month · 200-300h/year)
+      item {
+        val monthCap = stats.monthlyOtCapHours.coerceAtLeast(1.0)
+        val yearCap = stats.annualOtCapHours.coerceAtLeast(1.0)
+        val monthRatio = (stats.otHoursInMonth / monthCap).toFloat().coerceIn(0f, 1f)
+        val yearRatio = (stats.otHoursYtd / yearCap).toFloat().coerceIn(0f, 1f)
+        val overMonth = stats.otHoursInMonth > monthCap
+        val overYear = stats.otHoursYtd > yearCap
+
+        GlassCard(
+          modifier = Modifier.fillMaxWidth().testTag("stats_ot_limit_card"),
+          borderColor = if (overMonth || overYear) sem.warningText.copy(alpha = 0.45f) else sem.glassBorder,
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Rounded.Schedule,
+                  contentDescription = null,
+                  tint = if (overMonth || overYear) sem.warningText else MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = "Giới hạn làm thêm giờ (OT)",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              Text(
+                text = if (overMonth || overYear) "Vượt trần" else "Trong chuẩn",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (overMonth || overYear) sem.warningText else sem.todayText,
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Tháng này (trần 40 giờ)", style = MaterialTheme.typography.labelSmall, color = sem.subtleText)
+                Text(
+                  text = "${Formatters.formatHoursAlways(stats.otHoursInMonth)} / 40 giờ",
+                  style = MonoTabularStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                  color = if (overMonth) sem.warningText else MaterialTheme.colorScheme.onSurface,
+                )
+              }
+              LinearProgressIndicator(
+                progress = { monthRatio },
+                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                color = if (overMonth) sem.warningText else MaterialTheme.colorScheme.primary,
+                trackColor = (if (overMonth) sem.warningText else MaterialTheme.colorScheme.primary).copy(alpha = 0.15f),
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                  "Lũy kế năm ${stats.monthKey.year} (trần ${stats.annualOtCapHours.toInt()} giờ)",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = sem.subtleText,
+                )
+                Text(
+                  text = "${Formatters.formatHoursAlways(stats.otHoursYtd)} / ${stats.annualOtCapHours.toInt()} giờ",
+                  style = MonoTabularStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                  color = if (overYear) sem.warningText else MaterialTheme.colorScheme.onSurface,
+                )
+              }
+              LinearProgressIndicator(
+                progress = { yearRatio },
+                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                color = if (overYear) sem.warningText else sem.todayText,
+                trackColor = (if (overYear) sem.warningText else sem.todayText).copy(alpha = 0.15f),
+              )
+            }
+          }
+        }
+      }
+
+      // 2026 Labor Rights & Benefit Calculators Entry Card
+      item {
+        GlassCard(
+          modifier = Modifier.fillMaxWidth().testTag("stats_labor_rights_card"),
+          onClick = onOpenLaborRights,
+          borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(42.dp)
+                  .clip(RoundedCornerShape(GlassTokens.RowRadius))
+                  .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Gavel,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Quyền lợi Người lao động 2026",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text =
+                  "NLĐ 10,5% · Cty 21,5% (${Formatters.formatVnd(stats.employerInsuranceAmount)}) · " +
+                    "15 quyền lợi & máy tính trợ cấp",
+                style = MaterialTheme.typography.labelSmall,
+                color = sem.subtleText,
+              )
+            }
+          }
+        }
+      }
     }
   }
 
@@ -566,9 +699,8 @@ private fun AnnualLeaveEditBottomSheet(
         color = sem.subtleText,
       )
 
-      // Section 1: Annual leave quota
       Text(
-        text = "Tổng số ngày phép năm (Hạn mức)",
+        text = "Tổng số ngày phép năm (12 / 14 / 16 · +1 ngày/5 năm thâm niên)",
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
       )
@@ -576,11 +708,18 @@ private fun AnnualLeaveEditBottomSheet(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        listOf(12.0, 13.0, 14.0, 15.0, 16.0, 18.0).forEach { preset ->
+        listOf(
+          12.0 to "12 ngày (Thường)",
+          14.0 to "14 ngày (Nặng nhọc)",
+          16.0 to "16 ngày (Độc hại)",
+          13.0 to "13 ngày (+5 năm)",
+          15.0 to "15 ngày",
+          18.0 to "18 ngày",
+        ).forEach { (preset, label) ->
           FilterChip(
             selected = parsedQuota == preset,
             onClick = { quotaText = formatLeaveDecimal(preset) },
-            label = { Text("${formatLeaveDecimal(preset)} ngày") },
+            label = { Text(label) },
           )
         }
       }

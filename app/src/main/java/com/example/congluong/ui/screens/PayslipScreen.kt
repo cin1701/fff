@@ -1,5 +1,7 @@
 package com.example.congluong.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,8 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.TableRows
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +35,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -50,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.congluong.domain.model.PayslipGroup
 import com.example.congluong.domain.model.PayslipLineItem
+import com.example.congluong.domain.model.PayslipViewMode
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.domain.payroll.PayslipTableBuilder
 import com.example.congluong.ui.CongLuongUiState
 import com.example.congluong.ui.components.FrostedScreenHeader
 import com.example.congluong.ui.components.GlassCard
@@ -60,6 +69,7 @@ import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoTabularStyle
 import kotlin.math.roundToLong
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PayslipScreen(
   uiState: CongLuongUiState,
@@ -67,6 +77,7 @@ fun PayslipScreen(
   onNextMonth: () -> Unit,
   onSaveLineOverride: (lineId: String, extraHours: Double, customAmount: Long?) -> Unit,
   onResetLineOverride: (lineId: String) -> Unit,
+  onChangeViewMode: (PayslipViewMode) -> Unit = {},
   onExportPdf: () -> Unit,
   onExportPng: () -> Unit,
   onPrint: () -> Unit,
@@ -75,7 +86,17 @@ fun PayslipScreen(
 ) {
   val sem = LocalSemanticColors.current
   val payslip = uiState.payslip
+  val viewMode = uiState.generalConfig.payslipViewMode
   var editingLine by remember { mutableStateOf<PayslipLineItem?>(null) }
+  val tableModel =
+    remember(payslip, uiState.generalConfig.cycleStartDay, uiState.salaryConfig, uiState.attendanceMap) {
+      PayslipTableBuilder.build(
+        payslip = payslip,
+        generalConfig = uiState.generalConfig,
+        salaryConfig = uiState.salaryConfig,
+        attendanceMap = uiState.attendanceMap,
+      )
+    }
 
   Column(modifier = modifier.fillMaxSize()) {
     FrostedScreenHeader(
@@ -125,7 +146,13 @@ fun PayslipScreen(
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
               )
-              if (payslip.taxExemptIncome > 0L) {
+              if (payslip.isProbationActive) {
+                StatusBadge(
+                  text = "Thử việc ${(uiState.salaryConfig.probationRate.coerceIn(0.85, 1.0) * 100).roundToLong()}%",
+                  backgroundColor = sem.warningSurface,
+                  contentColor = sem.warningText,
+                )
+              } else if (payslip.taxExemptIncome > 0L) {
                 StatusBadge(
                   text = "Miễn thuế ${Formatters.formatVnd(payslip.taxExemptIncome)}",
                   backgroundColor = sem.todaySurface,
@@ -169,7 +196,7 @@ fun PayslipScreen(
               OutlinedButton(
                 onClick = onExportPdf,
                 shape = RoundedCornerShape(GlassTokens.RowRadius),
-                modifier = Modifier.weight(1f).height(46.dp).testTag("export_pdf_item"),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("export_pdf_item"),
                 contentPadding = PaddingValues(horizontal = 8.dp),
               ) {
                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -179,7 +206,7 @@ fun PayslipScreen(
               OutlinedButton(
                 onClick = onExportPng,
                 shape = RoundedCornerShape(GlassTokens.RowRadius),
-                modifier = Modifier.weight(1f).height(46.dp).testTag("export_png_item"),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("export_png_item"),
                 contentPadding = PaddingValues(horizontal = 8.dp),
               ) {
                 Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -189,7 +216,7 @@ fun PayslipScreen(
               OutlinedButton(
                 onClick = onPrint,
                 shape = RoundedCornerShape(GlassTokens.RowRadius),
-                modifier = Modifier.weight(1f).height(46.dp).testTag("print_payslip_item"),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("print_payslip_item"),
                 contentPadding = PaddingValues(horizontal = 8.dp),
               ) {
                 Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -201,52 +228,130 @@ fun PayslipScreen(
         }
       }
 
-      // 4 Groups
-      val groups =
-        listOf(
-          Triple(PayslipGroup.BASE_AND_ALLOWANCE, "1. Mức lương & Phụ cấp", payslip.totalBaseAndAllowance),
-          Triple(PayslipGroup.OVERTIME_AND_NIGHT, "2. Tăng ca & Ca đêm (8 mức %)", payslip.totalOvertimeAndNight),
-          Triple(PayslipGroup.OTHER_EARNINGS, "3. Khoản khác", payslip.totalOtherEarnings),
-          Triple(PayslipGroup.DEDUCTIONS, "4. Khấu trừ & Thuế TNCN", payslip.totalDeductions),
-        )
-
-      groups.forEach { (group, title, groupTotal) ->
-        item(key = group.name) {
-          val lines = payslip.lines.filter { it.group == group }
-          val isDed = group == PayslipGroup.DEDUCTIONS
-          GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = title,
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = if (isDed) sem.deductionNegative else MaterialTheme.colorScheme.primary,
+      // View mode toggle: Thẻ | Bảng
+      item(key = "payslip_view_mode_toggle") {
+        SingleChoiceSegmentedButtonRow(
+          modifier = Modifier.fillMaxWidth().testTag("payslip_view_mode_toggle"),
+        ) {
+          val modes =
+            listOf(
+              Triple(PayslipViewMode.CARD, "Thẻ chi tiết", Icons.Rounded.ViewAgenda),
+              Triple(PayslipViewMode.TABLE, "Bảng lương", Icons.Rounded.TableRows),
+            )
+          modes.forEachIndexed { idx, (mode, label, icon) ->
+            SegmentedButton(
+              selected = viewMode == mode,
+              onClick = { onChangeViewMode(mode) },
+              shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+              icon = {
+                Icon(
+                  imageVector = icon,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
                 )
-                Text(
-                  text = (if (isDed && groupTotal > 0) "-" else "") + Formatters.formatVnd(groupTotal),
-                  style = MonoTabularStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                  color = if (isDed) sem.deductionNegative else MaterialTheme.colorScheme.onSurface,
-                )
-              }
+              },
+              modifier = Modifier.testTag("payslip_mode_${mode.name.lowercase()}_btn"),
+            ) {
+              Text(label, maxLines = 1, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
+      }
 
-              Spacer(modifier = Modifier.height(4.dp))
-
-              lines.forEachIndexed { idx, line ->
-                if (idx > 0) {
-                  HorizontalDivider(
-                    color = sem.dividerLine,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+      // Content switched smoothly between CARD and TABLE modes
+      item(key = "payslip_content") {
+        Crossfade(
+          targetState = viewMode,
+          animationSpec = tween(durationMillis = 220),
+          label = "payslipViewModeCrossfade",
+        ) { activeMode ->
+          when (activeMode) {
+            PayslipViewMode.TABLE -> {
+              PayslipSpreadsheetTable(
+                table = tableModel,
+                onLineClick = { editingLine = it },
+              )
+            }
+            PayslipViewMode.CARD -> {
+              Column(verticalArrangement = Arrangement.spacedBy(GlassTokens.SectionGap)) {
+                val groups =
+                  listOf(
+                    Triple(PayslipGroup.BASE_AND_ALLOWANCE, "1. Mức lương & Phụ cấp", payslip.totalBaseAndAllowance),
+                    Triple(PayslipGroup.OVERTIME_AND_NIGHT, "2. Tăng ca & Ca đêm (8 mức %)", payslip.totalOvertimeAndNight),
+                    Triple(PayslipGroup.OTHER_EARNINGS, "3. Khoản khác", payslip.totalOtherEarnings),
+                    Triple(PayslipGroup.DEDUCTIONS, "4. Khấu trừ & Thuế TNCN", payslip.totalDeductions),
                   )
+
+                groups.forEach { (group, title, groupTotal) ->
+                  val lines = payslip.lines.filter { it.group == group }
+                  val isDed = group == PayslipGroup.DEDUCTIONS
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        Text(
+                          text = title,
+                          style = MaterialTheme.typography.titleMedium,
+                          fontWeight = FontWeight.Bold,
+                          color = if (isDed) sem.deductionNegative else MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                          text = (if (isDed && groupTotal > 0) "-" else "") + Formatters.formatVnd(groupTotal),
+                          style = MonoTabularStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                          color = if (isDed) sem.deductionNegative else MaterialTheme.colorScheme.onSurface,
+                        )
+                      }
+
+                      Spacer(modifier = Modifier.height(4.dp))
+
+                      lines.forEachIndexed { idx, line ->
+                        if (idx > 0) {
+                          HorizontalDivider(
+                            color = sem.dividerLine,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                          )
+                        }
+                        PayslipRowItem(
+                          item = line,
+                          onClick = { editingLine = line },
+                        )
+                      }
+                      if (isDed && payslip.employerInsuranceAmount > 0L) {
+                        HorizontalDivider(
+                          color = sem.dividerLine,
+                          modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Row(
+                          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                          Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                              text = "Công ty đóng BH (tham khảo 21,5%)",
+                              style = MaterialTheme.typography.bodySmall,
+                              fontWeight = FontWeight.SemiBold,
+                              color = sem.todayText,
+                            )
+                            Text(
+                              text = "Không trừ vào thực lãnh · NLĐ 10,5% + Cty 21,5% = 32%",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = sem.subtleText,
+                            )
+                          }
+                          Text(
+                            text = Formatters.formatVnd(payslip.employerInsuranceAmount),
+                            style = MonoTabularStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = sem.todayText,
+                          )
+                        }
+                      }
+                    }
+                  }
                 }
-                PayslipRowItem(
-                  item = line,
-                  onClick = { editingLine = line },
-                )
               }
             }
           }

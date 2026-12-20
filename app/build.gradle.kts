@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.congluong.vnktpz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = providers.gradleProperty("appVersionCode").map { it.toIntOrNull() ?: 1 }.getOrElse(1)
+    versionName = providers.gradleProperty("appVersionName").map { it.ifBlank { "1.0" } }.getOrElse("1.0")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

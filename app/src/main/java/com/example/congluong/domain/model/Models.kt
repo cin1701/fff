@@ -117,12 +117,17 @@ enum class LeaveCode(
   val label: String,
   val isPaid: Boolean,
   val affectsAttendanceBonus: Boolean,
+  val shortLabel: String = if (isPaid) "Hưởng lương" else "Trừ CC",
+  val maxPaidDays: Int? = null,
 ) {
-  PN("PN", "Phép năm (hưởng lương)", isPaid = true, affectsAttendanceBonus = false),
-  PL("PL", "Phép lễ / Hiếu hỉ (hưởng lương)", isPaid = true, affectsAttendanceBonus = false),
-  VR("VR", "Việc riêng không lương", isPaid = false, affectsAttendanceBonus = true),
-  PB("PB", "Phép bệnh", isPaid = false, affectsAttendanceBonus = true),
-  KP("KP", "Không phép", isPaid = false, affectsAttendanceBonus = true);
+  PN("PN", "Phép năm (hưởng lương)", isPaid = true, affectsAttendanceBonus = false, shortLabel = "Phép năm"),
+  PL("PL", "Phép lễ / Nghỉ lễ (hưởng lương)", isPaid = true, affectsAttendanceBonus = false, shortLabel = "Phép lễ"),
+  NK("NK", "Việc riêng – Kết hôn (3 ngày hưởng lương)", isPaid = true, affectsAttendanceBonus = false, shortLabel = "Kết hôn 3ng", maxPaidDays = 3),
+  NT("NT", "Việc riêng – Tang (3 ngày hưởng lương)", isPaid = true, affectsAttendanceBonus = false, shortLabel = "Tang 3ng", maxPaidDays = 3),
+  NC("NC", "Việc riêng – Con kết hôn (1 ngày hưởng lương)", isPaid = true, affectsAttendanceBonus = false, shortLabel = "Con cưới 1ng", maxPaidDays = 1),
+  VR("VR", "Việc riêng không lương", isPaid = false, affectsAttendanceBonus = true, shortLabel = "Trừ CC"),
+  PB("PB", "Phép bệnh", isPaid = false, affectsAttendanceBonus = true, shortLabel = "Trừ CC"),
+  KP("KP", "Không phép", isPaid = false, affectsAttendanceBonus = true, shortLabel = "Trừ CC");
 
   companion object {
     fun fromCode(code: String?): LeaveCode? = entries.firstOrNull { it.code == code }
@@ -167,6 +172,11 @@ enum class ReminderMode {
   SEPARATE,
 }
 
+enum class PayslipViewMode {
+  CARD,
+  TABLE,
+}
+
 @JsonClass(generateAdapter = true)
 data class GeneralConfig(
   val cycleStartDay: Int = 1,
@@ -187,6 +197,7 @@ data class GeneralConfig(
   val reminderQuickOtPresets: List<Double> = listOf(1.0, 1.5, 2.0, 2.5, 3.0, 4.0),
   val reminderDefaultWorkUnits: Double = 1.0,
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
+  val payslipViewMode: PayslipViewMode = PayslipViewMode.CARD,
   val lastBackupAt: String? = null,
 )
 
@@ -237,11 +248,15 @@ data class SalaryConfig(
   val otHolidayDayRate: Double = 3.00, // 300%
   val otHolidayNightRate: Double = 4.00, // 400% or 390% configurable
   val socialInsuranceRate: Double = 0.105, // 10.5%
+  val employerInsuranceRate: Double = 0.215, // 21.5% reference employer contribution
   val healthInsuranceBackpayRate: Double = 0.0, // 4.5% when applicable
   val healthInsuranceBackpayEnabled: Boolean = false,
   val unionFee: Long = 50_000L,
   val dependentsCount: Int = 0,
   val applyPit2026: Boolean = true,
+  val probationEnabled: Boolean = false,
+  val probationRate: Double = 0.85, // >= 85% official salary
+  val annualOtCapHours: Int = 200, // 200h standard, 300h special industries
 )
 
 @JsonClass(generateAdapter = true)
@@ -325,6 +340,9 @@ data class PayslipResult(
   val netPay: Long,
   val pitTaxAmount: Long,
   val lostAttendanceBonus: Boolean,
+  val employerInsuranceAmount: Long = 0L,
+  val isProbationActive: Boolean = false,
+  val effectiveBaseSalary: Long = 0L,
 )
 
 data class MonthlyStats(
@@ -350,4 +368,9 @@ data class MonthlyStats(
   val fullMonthGrossWithoutOt: Long = 0L,
   val fullMonthDeductionsWithoutOt: Long = 0L,
   val fullMonthNetWithoutOt: Long = 0L,
+  val otHoursInMonth: Double = 0.0,
+  val otHoursYtd: Double = 0.0,
+  val monthlyOtCapHours: Double = 40.0,
+  val annualOtCapHours: Double = 200.0,
+  val employerInsuranceAmount: Long = 0L,
 )

@@ -175,8 +175,14 @@ fun HolidayLookupSheet(
         }
       }
 
+      val officialCount = holidays.count { !it.isCompensatory && !it.isCustom }
+      val compCount = holidays.count { it.isCompensatory }
       Text(
-        text = "Bấm vào một ngày lễ để chuyển thẳng tới tháng đó trên bảng công.",
+        text =
+          "Quy định: tối thiểu 11 ngày lễ, Tết/năm hưởng nguyên lương. " +
+            "Năm $lookupYear có $officialCount ngày chính thức" +
+            (if (compCount > 0) " + $compCount ngày nghỉ bù." else ".") +
+            " Chạm vào một ngày để chuyển tới bảng công.",
         style = MaterialTheme.typography.bodyMedium,
         color = sem.subtleText,
       )
