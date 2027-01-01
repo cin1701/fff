@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "uniffi.congluong_core"
+cdylib_name = "congluong_core"
+generate_immutable_records = true

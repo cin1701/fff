@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Percent
@@ -63,6 +64,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +99,7 @@ import com.example.congluong.domain.model.StandardWorkDaysMode
 import com.example.congluong.domain.model.ThemeMode
 import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.LaborRights2026
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
 import com.example.congluong.ui.CongLuongUiState
@@ -341,6 +344,60 @@ fun SettingsScreen(
                 },
               onClick = { currentSection = SettingsSection.REMINDER },
             )
+          }
+          item {
+            val isRust = CalculationBackend.isUsingRust
+            GlassCard(
+              modifier = Modifier.fillMaxWidth().testTag("calculation_backend_status_card"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Surface(
+                  color =
+                    if (isRust) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = "Lõi tính toán",
+                    tint = if (isRust) MaterialTheme.colorScheme.primary else sem.subtleText,
+                    modifier = Modifier.padding(8.dp).size(18.dp),
+                  )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = "Lõi tính toán",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text =
+                      if (isRust) "Đang chạy thư viện gốc Rust qua UniFFI"
+                      else "Đang dùng dự phòng Kotlin (bản GitHub Release sẽ nạp Rust)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = sem.subtleText,
+                  )
+                }
+                Surface(
+                  color =
+                    if (isRust) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                  shape = RoundedCornerShape(999.dp),
+                ) {
+                  Text(
+                    text = CalculationBackend.statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isRust) MaterialTheme.colorScheme.primary else sem.subtleText,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
           }
         }
       } else {

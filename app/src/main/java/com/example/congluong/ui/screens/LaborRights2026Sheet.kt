@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.LaborRightCategory
 import com.example.congluong.domain.payroll.LaborRights2026
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.ui.CongLuongUiState
 import com.example.congluong.ui.components.GlassTokens
 import com.example.ui.theme.LocalSemanticColors
@@ -149,12 +150,12 @@ private fun LaborRightsOverviewContent(uiState: CongLuongUiState) {
   val stats = uiState.stats
   val payslip = uiState.payslip
   val insBreakdown =
-    LaborRights2026.calculateInsuranceBreakdown(
+    CalculationBackend.active.calculateInsuranceBreakdown(
       insuredSalary = salary.baseSalary,
       employeeRate = salary.socialInsuranceRate,
       employerRate = salary.employerInsuranceRate,
     )
-  val minProbationPay = LaborRights2026.calculateProbationSalary(salary.baseSalary)
+  val minProbationPay = CalculationBackend.active.calculateProbationSalary(salary.baseSalary)
   val isOverMonthOt = stats.otHoursInMonth > stats.monthlyOtCapHours
   val isOverYearOt = stats.otHoursYtd > stats.annualOtCapHours
   val isHoursOver = salary.hoursPerDay > LaborRights2026.MAX_NORMAL_HOURS_PER_DAY
@@ -307,11 +308,11 @@ private fun LaborRightsCalculatorsContent(uiState: CongLuongUiState) {
   val bhtnMonths = bhtnMonthsText.toIntOrNull() ?: 0
   val refLevel = refLevelDigits.toLongOrNull() ?: LaborRights2026.DEFAULT_REFERENCE_LEVEL
 
-  val probationMin = LaborRights2026.calculateProbationSalary(avgSalary)
-  val ins = LaborRights2026.calculateInsuranceBreakdown(avgSalary)
-  val severance = LaborRights2026.calculateSeveranceAllowance(avgSalary, yearsNoBhtn)
-  val unemployment = LaborRights2026.calculateUnemploymentBenefit(avgSalary, bhtnMonths)
-  val maternity = LaborRights2026.calculateMaternityBenefit(avgSalary, refLevel)
+  val probationMin = CalculationBackend.active.calculateProbationSalary(avgSalary)
+  val ins = CalculationBackend.active.calculateInsuranceBreakdown(avgSalary)
+  val severance = CalculationBackend.active.calculateSeveranceAllowance(avgSalary, yearsNoBhtn)
+  val unemployment = CalculationBackend.active.calculateUnemploymentBenefit(avgSalary, bhtnMonths)
+  val maternity = CalculationBackend.active.calculateMaternityBenefit(avgSalary, refLevel)
 
   Surface(
     modifier = Modifier.fillMaxWidth(),

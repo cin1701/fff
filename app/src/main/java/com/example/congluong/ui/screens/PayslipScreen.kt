@@ -59,7 +59,7 @@ import com.example.congluong.domain.model.PayslipGroup
 import com.example.congluong.domain.model.PayslipLineItem
 import com.example.congluong.domain.model.PayslipViewMode
 import com.example.congluong.domain.payroll.Formatters
-import com.example.congluong.domain.payroll.PayslipTableBuilder
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.ui.CongLuongUiState
 import com.example.congluong.ui.components.FrostedScreenHeader
 import com.example.congluong.ui.components.GlassCard
@@ -90,7 +90,7 @@ fun PayslipScreen(
   var editingLine by remember { mutableStateOf<PayslipLineItem?>(null) }
   val tableModel =
     remember(payslip, uiState.generalConfig.cycleStartDay, uiState.salaryConfig, uiState.attendanceMap) {
-      PayslipTableBuilder.build(
+      CalculationBackend.active.buildPayslipTable(
         payslip = payslip,
         generalConfig = uiState.generalConfig,
         salaryConfig = uiState.salaryConfig,

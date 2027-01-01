@@ -30,6 +30,54 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Set up Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+
+      - name: Install Android NDK 28 and cargo-ndk
+        run: |
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          NDK_VERSION="28.0.13004108"
+          if [ ! -d "${SDK_DIR}/ndk/${NDK_VERSION}" ]; then
+            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" || true
+          fi
+          if [ -d "${SDK_DIR}/ndk/${NDK_VERSION}" ]; then
+            echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          else
+            FOUND_NDK=$(ls -d "${SDK_DIR}"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+            echo "ANDROID_NDK_HOME=${FOUND_NDK}" >> "$GITHUB_ENV"
+          fi
+          cargo install cargo-ndk --locked || cargo install cargo-ndk
+
+      - name: Run Rust core unit tests
+        run: cargo test --manifest-path rust-core/Cargo.toml
+
+      - name: Build Rust .so libraries (16 KB page aligned)
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          mkdir -p app/build/generated/uniffi/jniLibs
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o app/build/generated/uniffi/jniLibs \
+            build --manifest-path rust-core/Cargo.toml --release
+
+      - name: Generate UniFFI Kotlin bindings
+        run: |
+          mkdir -p app/build/generated/uniffi/kotlin
+          cargo run --manifest-path rust-core/Cargo.toml --features uniffi/cli --bin uniffi-bindgen generate \
+            --library app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
+            --language kotlin \
+            --out-dir app/build/generated/uniffi/kotlin
+
       - name: Calculate next version
         id: version
         run: |
@@ -68,11 +116,16 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.CongLuongEngineTest" --tests "com.example.ExampleUnitTest"
+        run: >
+          ./gradlew :app:testDebugUnitTest
+          -PenableRustCore=true
+          --tests "com.example.CongLuongEngineTest"
+          --tests "com.example.ExampleUnitTest"
 
       - name: Build Android APK
         run: >
           ./gradlew :app:assembleDebug
+          -PenableRustCore=true
           -PappVersionCode=${{ steps.version.outputs.version_code }}
           -PappVersionName=${{ steps.version.outputs.version_name }}
 

@@ -44,10 +44,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.congluong.domain.calendar.LunarCalendar
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.HolidayItem
 import com.example.congluong.domain.payroll.Formatters
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.ui.components.StatusBadge
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoTabularStyle
@@ -192,7 +192,7 @@ fun HolidayLookupSheet(
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         items(holidays, key = { it.date.toIsoString() }) { item ->
-          val lunar = LunarCalendar.convertSolarToLunar(item.date)
+          val lunar = CalculationBackend.active.convertSolarToLunar(item.date)
           Surface(
             modifier =
               Modifier

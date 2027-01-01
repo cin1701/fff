@@ -27,6 +27,7 @@ import com.example.congluong.domain.model.ShiftType
 import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.PayrollEngine
 import com.example.congluong.domain.payroll.StatsEngine
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.notifications.ReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -159,14 +160,20 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
       val holidayMap = mutableMapOf<DateKey, HolidayItem>()
       for (yr in yearsInCycle) {
         val yrOv = holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
-        holidayEngine.getHolidaysForYear(yr, yrOv).forEach { holidayMap[it.date] = it }
+        val items =
+          if (CalculationBackend.isUsingRust) {
+            CalculationBackend.active.getHolidaysForYear(yr, yrOv)
+          } else {
+            holidayEngine.getHolidaysForYear(yr, yrOv)
+          }
+        items.forEach { holidayMap[it.date] = it }
       }
 
       val rows =
         cycleDates.map { d ->
           TimesheetRowModel(
             date = d,
-            lunar = LunarCalendar.convertSolarToLunar(d),
+            lunar = CalculationBackend.active.convertSolarToLunar(d),
             holiday = holidayMap[d],
             record = attendance[d.toIsoString()],
             isToday = d == today,
@@ -215,14 +222,21 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
         )
 
       val yearHolidays =
-        holidayEngine.getHolidaysForYear(
-          month.year,
-          holidayOverrides.filter { it.date.startsWith("%04d-".format(month.year)) },
-        )
+        if (CalculationBackend.isUsingRust) {
+          CalculationBackend.active.getHolidaysForYear(
+            month.year,
+            holidayOverrides.filter { it.date.startsWith("%04d-".format(month.year)) },
+          )
+        } else {
+          holidayEngine.getHolidaysForYear(
+            month.year,
+            holidayOverrides.filter { it.date.startsWith("%04d-".format(month.year)) },
+          )
+        }
 
       val monthlyOverride = overrides[month.toIsoString()]
       val payslip =
-        PayrollEngine.calculatePayslip(
+        CalculationBackend.active.calculatePayslip(
           monthKey = month,
           generalConfig = general,
           salaryConfig = salary,
@@ -230,7 +244,7 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
           monthlyOverride = monthlyOverride,
         )
       val stats =
-        StatsEngine.calculateMonthlyStats(
+        CalculationBackend.active.calculateMonthlyStats(
           monthKey = month,
           generalConfig = general,
           attendanceMap = attendance,
@@ -260,7 +274,11 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun getHolidaysForLookupYear(year: Int): List<HolidayItem> {
     val ov = uiState.value.holidayOverrides.filter { it.date.startsWith("%04d-".format(year)) }
-    return holidayEngine.getHolidaysForYear(year, ov)
+    return if (CalculationBackend.isUsingRust) {
+      CalculationBackend.active.getHolidaysForYear(year, ov)
+    } else {
+      holidayEngine.getHolidaysForYear(year, ov)
+    }
   }
 
   fun selectMonth(month: MonthKey) {

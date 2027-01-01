@@ -8,6 +8,9 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val enableRustCore: Boolean =
+  providers.gradleProperty("enableRustCore").map { it.equals("true", ignoreCase = true) }.getOrElse(false)
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -18,6 +21,7 @@ android {
     targetSdk = 36
     versionCode = providers.gradleProperty("appVersionCode").map { it.toIntOrNull() ?: 1 }.getOrElse(1)
     versionName = providers.gradleProperty("appVersionName").map { it.ifBlank { "1.0" } }.getOrElse("1.0")
+    buildConfigField("boolean", "RUST_CORE_ENABLED", enableRustCore.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -62,6 +66,17 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+  }
+  sourceSets {
+    getByName("main") {
+      if (enableRustCore) {
+        kotlin.directories.add("src/rustEnabled/java")
+        kotlin.directories.add("build/generated/uniffi/kotlin")
+        jniLibs.directories.add("build/generated/uniffi/jniLibs")
+      } else {
+        kotlin.directories.add("src/rustDisabled/java")
+      }
+    }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -119,6 +134,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
+  if (enableRustCore) {
+    implementation("net.java.dev.jna:jna:5.14.0@aar")
+  }
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)

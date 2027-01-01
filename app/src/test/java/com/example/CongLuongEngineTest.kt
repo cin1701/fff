@@ -19,6 +19,7 @@ import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.PayrollEngine
 import com.example.congluong.domain.payroll.StatsEngine
 import com.example.congluong.domain.payroll.TaxCalculator
+import com.example.congluong.domain.rust.CalculationBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -581,5 +582,63 @@ class CongLuongEngineTest {
     assertEquals(1_132_000L, table.fullTotalDeductions) // 1,092,000 BH + 40,000 union
     assertEquals(payslip.netPay, table.netPay)
     assertEquals(11_218_000L, table.fullNetPay)
+  }
+
+  @Test
+  fun calculationBackend_matchesPureKotlinFallback() {
+    val backend = CalculationBackend.active
+
+    // Stage 1: PIT 2026
+    assertEquals(
+      TaxCalculator.calculatePit2026(40_000_000L, 2_000_000L, 1),
+      backend.calculatePit2026(40_000_000L, 2_000_000L, 1),
+    )
+
+    // Stage 2: Lunar & Holidays
+    assertEquals(
+      LunarCalendar.convertLunarToSolar(1, 1, 2026),
+      backend.convertLunarToSolar(1, 1, 2026),
+    )
+    assertEquals(
+      LunarCalendar.convertSolarToLunar(DateKey(2026, 2, 17)),
+      backend.convertSolarToLunar(DateKey(2026, 2, 17)),
+    )
+    assertEquals(
+      HolidayEngine().getHolidaysForYear(2026).map { it.date to it.isCompensatory },
+      backend.getHolidaysForYear(2026).map { it.date to it.isCompensatory },
+    )
+
+    // Stage 3: Labor rights 2026
+    assertEquals(8_500_000L, backend.calculateProbationSalary(10_000_000L, 0.70))
+    assertEquals(2_150_000L, backend.calculateInsuranceBreakdown(10_000_000L).employerAmount)
+    assertEquals(14, backend.calculateAnnualLeaveQuota(12, 10))
+    assertEquals(15_000_000L, backend.calculateSeveranceAllowance(10_000_000L, 3.0))
+    assertEquals(4, backend.calculateUnemploymentBenefit(10_000_000L, 48).eligibleMonths)
+    assertEquals(52_680_000L, backend.calculateMaternityBenefit(8_000_000L).totalFemaleBenefit)
+
+    // Stage 4: Payroll, stats & 3-column payslip table
+    val month = MonthKey(2026, 5)
+    val general = GeneralConfig(cycleStartDay = 1, annualLeaveQuota = 12.0)
+    val salary = SalaryConfig(baseSalary = 10_400_000L, fixedWorkDays = 26, attendanceBonus = 500_000L)
+    val attendance =
+      mapOf(
+        "2026-05-04" to DayRecord(date = "2026-05-04", shift = ShiftType.DAY, workUnits = 1.0, otHours = 2.0),
+        "2026-05-05" to DayRecord(date = "2026-05-05", shift = ShiftType.NIGHT, workUnits = 1.0, holidayHours = 4.0),
+      )
+    val ktPayslip = PayrollEngine.calculatePayslip(month, general, salary, attendance, null)
+    val activePayslip = backend.calculatePayslip(month, general, salary, attendance, null)
+    assertEquals(ktPayslip.grossIncome, activePayslip.grossIncome)
+    assertEquals(ktPayslip.totalDeductions, activePayslip.totalDeductions)
+    assertEquals(ktPayslip.netPay, activePayslip.netPay)
+
+    val ktStats = StatsEngine.calculateMonthlyStats(month, general, attendance, ktPayslip, salary)
+    val activeStats = backend.calculateMonthlyStats(month, general, attendance, activePayslip, salary)
+    assertEquals(ktStats.netPay, activeStats.netPay)
+    assertEquals(ktStats.otHoursInMonth, activeStats.otHoursInMonth, 0.0001)
+
+    val ktTable = com.example.congluong.domain.payroll.PayslipTableBuilder.build(ktPayslip, general, salary, attendance)
+    val activeTable = backend.buildPayslipTable(activePayslip, general, salary, attendance)
+    assertEquals(ktTable.fullNetPay, activeTable.fullNetPay)
+    assertEquals(ktTable.netPay, activeTable.netPay)
   }
 }

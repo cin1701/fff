@@ -1,0 +1,23 @@
+[package]
+name = "congluong_core"
+version = "0.1.0"
+edition = "2021"
+description = "Core Vietnamese payroll, tax, labor rights, lunar calendar, and holiday engine for Cham Cong"
+
+[lib]
+name = "congluong_core"
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.33.0"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

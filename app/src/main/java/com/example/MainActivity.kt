@@ -44,7 +44,7 @@ import com.example.congluong.domain.calendar.LunarCalendar
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.HolidayItem
 import com.example.congluong.domain.payroll.Formatters
-import com.example.congluong.domain.payroll.PayslipTableBuilder
+import com.example.congluong.domain.rust.CalculationBackend
 import com.example.congluong.notifications.NotificationCheckParser
 import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
@@ -226,11 +226,10 @@ private fun CongLuongAppRoot(
                             uiState.selectedMonth,
                             uiState.generalConfig.cycleStartDay,
                           )
-                        val holidayEngine = HolidayEngine()
                         val holMap = mutableMapOf<DateKey, HolidayItem>()
                         cycleDates.map { it.year }.distinct().forEach { yr ->
                           val ov = uiState.holidayOverrides.filter { it.date.startsWith("%04d-".format(yr)) }
-                          holidayEngine.getHolidaysForYear(yr, ov).forEach { holMap[it.date] = it }
+                          CalculationBackend.active.getHolidaysForYear(yr, ov).forEach { holMap[it.date] = it }
                         }
                         ExportService.shareCsvTimesheet(
                           context = context,
@@ -259,7 +258,7 @@ private fun CongLuongAppRoot(
                       onExportPdf = {
                         val mode = uiState.generalConfig.payslipViewMode
                         val table =
-                          PayslipTableBuilder.build(
+                          CalculationBackend.active.buildPayslipTable(
                             uiState.payslip,
                             uiState.generalConfig,
                             uiState.salaryConfig,
@@ -270,7 +269,7 @@ private fun CongLuongAppRoot(
                       onExportPng = {
                         val mode = uiState.generalConfig.payslipViewMode
                         val table =
-                          PayslipTableBuilder.build(
+                          CalculationBackend.active.buildPayslipTable(
                             uiState.payslip,
                             uiState.generalConfig,
                             uiState.salaryConfig,
@@ -281,7 +280,7 @@ private fun CongLuongAppRoot(
                       onPrint = {
                         val mode = uiState.generalConfig.payslipViewMode
                         val table =
-                          PayslipTableBuilder.build(
+                          CalculationBackend.active.buildPayslipTable(
                             uiState.payslip,
                             uiState.generalConfig,
                             uiState.salaryConfig,
@@ -351,7 +350,7 @@ private fun CongLuongAppRoot(
         uiState.timesheetRows.firstOrNull { it.date.toIsoString() == targetIso }
           ?: TimesheetRowModel(
             date = parsedDate,
-            lunar = LunarCalendar.convertSolarToLunar(parsedDate),
+            lunar = CalculationBackend.active.convertSolarToLunar(parsedDate),
             holiday =
               viewModel.getHolidaysForLookupYear(parsedDate.year).firstOrNull { it.date == parsedDate },
             record = uiState.attendanceMap[targetIso],

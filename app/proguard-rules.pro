@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JNA & UniFFI rules for Rust native core (`congluong_core`)
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keep class uniffi.congluong_core.** { *; }
+-keepclassmembers class uniffi.congluong_core.** { *; }
+
