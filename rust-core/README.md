@@ -19,17 +19,17 @@ cargo test --manifest-path rust-core/Cargo.toml
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 
-# Biên dịch .so chuẩn 16 KB page size cho Android 15+
-RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+# Biên dịch .so chuẩn 16 KB page size cho Android 15+ (chạy từ thư mục rust-core)
+(cd rust-core && RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
   cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
-  -o app/build/generated/uniffi/jniLibs \
-  build --manifest-path rust-core/Cargo.toml --release
+  -o ../app/build/generated/uniffi/jniLibs \
+  build --release)
 
-# Sinh mã Kotlin UniFFI
-cargo run --manifest-path rust-core/Cargo.toml --features uniffi/cli --bin uniffi-bindgen generate \
-  --library app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
+# Sinh mã Kotlin UniFFI (tự đọc rust-core/uniffi.toml)
+(cd rust-core && cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
+  --library ../app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
   --language kotlin \
-  --out-dir app/build/generated/uniffi/kotlin
+  --out-dir ../app/build/generated/uniffi/kotlin)
 
 # Build APK có lõi Rust thật
 ./gradlew :app:assembleDebug -PenableRustCore=true

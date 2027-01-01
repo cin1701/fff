@@ -56,27 +56,30 @@ jobs:
           cargo install cargo-ndk --locked || cargo install cargo-ndk
 
       - name: Run Rust core unit tests
-        run: cargo test --manifest-path rust-core/Cargo.toml
+        working-directory: rust-core
+        run: cargo test
 
       - name: Build Rust .so libraries (16 KB page aligned)
+        working-directory: rust-core
         env:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
-          mkdir -p app/build/generated/uniffi/jniLibs
+          mkdir -p ../app/build/generated/uniffi/jniLibs
           cargo ndk \
             -t arm64-v8a \
             -t armeabi-v7a \
             -t x86_64 \
-            -o app/build/generated/uniffi/jniLibs \
-            build --manifest-path rust-core/Cargo.toml --release
+            -o ../app/build/generated/uniffi/jniLibs \
+            build --release
 
       - name: Generate UniFFI Kotlin bindings
+        working-directory: rust-core
         run: |
-          mkdir -p app/build/generated/uniffi/kotlin
-          cargo run --manifest-path rust-core/Cargo.toml --features uniffi/cli --bin uniffi-bindgen generate \
-            --library app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
+          mkdir -p ../app/build/generated/uniffi/kotlin
+          cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
+            --library ../app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
             --language kotlin \
-            --out-dir app/build/generated/uniffi/kotlin
+            --out-dir ../app/build/generated/uniffi/kotlin
 
       - name: Calculate next version
         id: version
