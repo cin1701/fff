@@ -25,9 +25,9 @@ cargo install cargo-ndk
   -o ../app/build/generated/uniffi/jniLibs \
   build --release)
 
-# Sinh mã Kotlin UniFFI (tự đọc rust-core/uniffi.toml)
-(cd rust-core && cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
-  --library ../app/build/generated/uniffi/jniLibs/arm64-v8a/libcongluong_core.so \
+# Sinh mã Kotlin UniFFI (dùng bản debug chưa strip để giữ đủ metadata, tự đọc uniffi.toml)
+(cd rust-core && cargo build --lib && cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
+  --library target/debug/libcongluong_core.so \
   --language kotlin \
   --out-dir ../app/build/generated/uniffi/kotlin)
 
