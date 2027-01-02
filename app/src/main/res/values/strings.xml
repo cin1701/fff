@@ -4,9 +4,12 @@
     <string name="nav_timesheet">Bảng công</string>
     <string name="nav_payslip">Phiếu lương</string>
     <string name="nav_stats">Thống kê</string>
+    <string name="nav_debt">Sổ nợ</string>
     <string name="nav_settings">Cài đặt</string>
     <string name="reminder_channel_name">Hết ngày công &amp; Tăng ca</string>
     <string name="reminder_channel_desc">Thông báo hỏi tăng ca khi hết ngày công và cho tích nhanh số giờ</string>
     <string name="reminder_title">Hết ngày công hôm nay · Có tăng ca không?</string>
     <string name="reminder_body">Chạm để tích nhanh ngày công và số giờ tăng ca trực tiếp từ thông báo.</string>
+    <string name="debt_reminder_channel_name">Nhắc hạn sổ ghi nợ</string>
+    <string name="debt_reminder_channel_desc">Thông báo nhắc lịch đến hạn thu nợ hoặc trả nợ</string>
 </resources>

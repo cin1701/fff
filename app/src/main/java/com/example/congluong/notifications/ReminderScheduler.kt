@@ -823,8 +823,10 @@ class BootReceiver : BroadcastReceiver() {
     val pendingResult = goAsync()
     CoroutineScope(Dispatchers.IO).launch {
       try {
-        val cfg = ConfigPreferencesStore(context.applicationContext).generalConfigFlow.first()
-        ReminderScheduler.scheduleFromConfig(context.applicationContext, cfg)
+        val appCtx = context.applicationContext
+        val cfg = ConfigPreferencesStore(appCtx).generalConfigFlow.first()
+        ReminderScheduler.scheduleFromConfig(appCtx, cfg)
+        DebtReminderScheduler.rescheduleAll(appCtx)
       } finally {
         pendingResult.finish()
       }

@@ -1,5 +1,7 @@
 package com.example.congluong.data.backup
 
+import com.example.congluong.domain.debt.DebtPayment
+import com.example.congluong.domain.debt.DebtRecord
 import com.example.congluong.domain.model.AllowanceCategory
 import com.example.congluong.domain.model.AllowanceItem
 import com.example.congluong.domain.model.DateKey
@@ -21,13 +23,15 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
 @JsonClass(generateAdapter = true)
 data class AppBackupPayload(
-  val schemaVersion: Int = 2,
+  val schemaVersion: Int = 3,
   val exportedAt: String = "",
   val generalConfig: GeneralConfig = GeneralConfig(),
   val salaryConfig: SalaryConfig = SalaryConfig(),
   val attendance: Map<String, DayRecord> = emptyMap(),
   val payrollOverrides: Map<String, MonthlyPayrollOverride> = emptyMap(),
   val holidayOverrides: List<HolidayOverride> = emptyList(),
+  val debts: List<DebtRecord> = emptyList(),
+  val debtPayments: List<DebtPayment> = emptyList(),
 )
 
 data class BackupPreview(
@@ -36,6 +40,8 @@ data class BackupPreview(
   val attendanceDaysCount: Int,
   val overrideMonthsCount: Int,
   val holidayOverridesCount: Int,
+  val debtRecordsCount: Int = 0,
+  val debtPaymentsCount: Int = 0,
   val migratedFromLegacy: Boolean,
   val payload: AppBackupPayload,
 )
@@ -73,9 +79,9 @@ object BackupManager {
 
     return try {
       val payload =
-        if (!isLegacy && version == 2) {
+        if (!isLegacy && version in 2..3) {
           payloadAdapter.fromJson(rawJson)
-            ?: return BackupValidationResult.Invalid("Không thể giải mã dữ liệu sao lưu v2.")
+            ?: return BackupValidationResult.Invalid("Không thể giải mã dữ liệu sao lưu v$version.")
         } else {
           migrateLegacyMap(rawMap, version)
         }
@@ -94,6 +100,28 @@ object BackupManager {
           return BackupValidationResult.Invalid("Khóa tháng phiếu lương không hợp lệ: '$monthStr' (yêu cầu YYYY-MM).")
         }
       }
+      for (debt in payload.debts) {
+        if (debt.id.isBlank() || debt.counterpartyName.isBlank()) {
+          return BackupValidationResult.Invalid("Khoản sổ nợ thiếu tên người vay/nợ hoặc mã định danh.")
+        }
+        if (debt.principalAmount <= 0L) {
+          return BackupValidationResult.Invalid("Số tiền khoản nợ của '${debt.counterpartyName}' phải lớn hơn 0.")
+        }
+        if (DateKey.parse(debt.createdDate) == null) {
+          return BackupValidationResult.Invalid("Ngày ghi khoản nợ không hợp lệ: '${debt.createdDate}'.")
+        }
+        if (!debt.dueDate.isNullOrBlank() && DateKey.parse(debt.dueDate) == null) {
+          return BackupValidationResult.Invalid("Hạn trả nợ không hợp lệ: '${debt.dueDate}'.")
+        }
+      }
+      for (payment in payload.debtPayments) {
+        if (payment.amount <= 0L) {
+          return BackupValidationResult.Invalid("Số tiền đợt trả/thu nợ phải lớn hơn 0.")
+        }
+        if (DateKey.parse(payment.paidDate) == null) {
+          return BackupValidationResult.Invalid("Ngày trả/thu nợ không hợp lệ: '${payment.paidDate}'.")
+        }
+      }
 
       BackupValidationResult.Valid(
         BackupPreview(
@@ -102,6 +130,8 @@ object BackupManager {
           attendanceDaysCount = payload.attendance.size,
           overrideMonthsCount = payload.payrollOverrides.size,
           holidayOverridesCount = payload.holidayOverrides.size,
+          debtRecordsCount = payload.debts.size,
+          debtPaymentsCount = payload.debtPayments.size,
           migratedFromLegacy = isLegacy,
           payload = payload,
         )
@@ -299,13 +329,15 @@ object BackupManager {
     }
 
     return AppBackupPayload(
-      schemaVersion = if (sourceVersion >= 2) sourceVersion else 2,
+      schemaVersion = if (sourceVersion >= 3) sourceVersion else 3,
       exportedAt = (rawMap["exportedAt"] as? String) ?: "",
       generalConfig = generalConfig,
       salaryConfig = salaryConfig,
       attendance = attendance,
       payrollOverrides = payrollOverrides,
       holidayOverrides = emptyList(),
+      debts = emptyList(),
+      debtPayments = emptyList(),
     )
   }
 }

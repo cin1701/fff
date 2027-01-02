@@ -4,8 +4,14 @@ import com.example.congluong.data.backup.AppBackupPayload
 import com.example.congluong.data.local.AttendanceEntity
 import com.example.congluong.data.local.ConfigPreferencesStore
 import com.example.congluong.data.local.CongLuongDatabase
+import com.example.congluong.data.local.DebtPaymentEntity
+import com.example.congluong.data.local.DebtRecordEntity
 import com.example.congluong.data.local.HolidayOverrideEntity
 import com.example.congluong.data.local.PayrollOverrideEntity
+import com.example.congluong.domain.debt.DebtDirection
+import com.example.congluong.domain.debt.DebtPayment
+import com.example.congluong.domain.debt.DebtRecord
+import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.DayRecord
 import com.example.congluong.domain.model.GeneralConfig
 import com.example.congluong.domain.model.HolidayOverride
@@ -19,6 +25,7 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 class CongLuongRepository(
   private val database: CongLuongDatabase,
@@ -63,6 +70,16 @@ class CongLuongRepository(
   val holidayOverridesList: Flow<List<HolidayOverride>> =
     database.holidayOverrideDao().observeAll().map { entities ->
       entities.map { HolidayOverride(date = it.date, name = it.name, isRemoved = it.isRemoved) }
+    }
+
+  val debtsList: Flow<List<DebtRecord>> =
+    database.debtDao().observeAllDebts().map { entities ->
+      entities.map { it.toDomain() }
+    }
+
+  val debtPaymentsList: Flow<List<DebtPayment>> =
+    database.debtDao().observeAllPayments().map { entities ->
+      entities.map { it.toDomain() }
     }
 
   suspend fun saveDayRecord(record: DayRecord) {
@@ -134,6 +151,67 @@ class CongLuongRepository(
     )
   }
 
+  suspend fun saveDebt(record: DebtRecord) {
+    val now = System.currentTimeMillis()
+    val updated =
+      record.copy(
+        counterpartyName = record.counterpartyName.trim(),
+        note = record.note.trim(),
+        updatedAtMillis = now,
+      )
+    database.debtDao().upsertDebt(updated.toEntity())
+  }
+
+  suspend fun deleteDebt(debtId: String) {
+    database.debtDao().deleteDebtById(debtId)
+  }
+
+  suspend fun addDebtPayment(payment: DebtPayment) {
+    val now = System.currentTimeMillis()
+    val entity =
+      payment.copy(
+        note = payment.note.trim(),
+        createdAtMillis = if (payment.createdAtMillis > 0L) payment.createdAtMillis else now,
+      ).toEntity()
+    database.debtDao().upsertPayment(entity)
+    database.debtDao().getDebtByIdOnce(payment.debtId)?.let { debt ->
+      database.debtDao().upsertDebt(debt.copy(updatedAtMillis = now))
+    }
+  }
+
+  suspend fun deleteDebtPayment(paymentId: String, debtId: String) {
+    val now = System.currentTimeMillis()
+    database.debtDao().deletePaymentById(paymentId)
+    database.debtDao().getDebtByIdOnce(debtId)?.let { debt ->
+      database.debtDao().upsertDebt(debt.copy(isSettledOverride = false, updatedAtMillis = now))
+    }
+  }
+
+  suspend fun settleDebtFull(debtId: String, note: String = "Tất toán phần còn lại") {
+    val debt = database.debtDao().getDebtByIdOnce(debtId) ?: return
+    val existingPaid = database.debtDao().getPaymentsForDebtOnce(debtId).sumOf { it.amount.coerceAtLeast(0L) }
+    val remaining = (debt.principalAmount.coerceAtLeast(0L) - existingPaid).coerceAtLeast(0L)
+    val now = System.currentTimeMillis()
+    if (remaining > 0L) {
+      database.debtDao().upsertPayment(
+        DebtPaymentEntity(
+          id = UUID.randomUUID().toString(),
+          debtId = debtId,
+          amount = remaining,
+          paidDate = DateKey.today().toIsoString(),
+          note = note,
+          createdAtMillis = now,
+        )
+      )
+    }
+    database.debtDao().upsertDebt(debt.copy(isSettledOverride = false, updatedAtMillis = now))
+  }
+
+  suspend fun reopenDebt(debtId: String) {
+    val debt = database.debtDao().getDebtByIdOnce(debtId) ?: return
+    database.debtDao().upsertDebt(debt.copy(isSettledOverride = false, updatedAtMillis = System.currentTimeMillis()))
+  }
+
   suspend fun exportCurrentBackup(exportedAt: String): AppBackupPayload {
     val gen = generalConfig.first()
     val sal = salaryConfig.first()
@@ -162,6 +240,8 @@ class CongLuongRepository(
       database.holidayOverrideDao().getAllOnce().map {
         HolidayOverride(date = it.date, name = it.name, isRemoved = it.isRemoved)
       }
+    val debts = database.debtDao().getAllDebtsOnce().map { it.toDomain() }
+    val debtPayments = database.debtDao().getAllPaymentsOnce().map { it.toDomain() }
 
     return AppBackupPayload(
       schemaVersion = ConfigPreferencesStore.CURRENT_SCHEMA_VERSION,
@@ -171,6 +251,8 @@ class CongLuongRepository(
       attendance = att,
       payrollOverrides = ov,
       holidayOverrides = hol,
+      debts = debts,
+      debtPayments = debtPayments,
     )
   }
 
@@ -201,6 +283,62 @@ class CongLuongRepository(
       payload.holidayOverrides.map { h ->
         HolidayOverrideEntity(date = h.date, name = h.name, isRemoved = h.isRemoved)
       }
-    database.replaceAllData(attEntities, ovEntities, holEntities)
+    val debtEntities = payload.debts.map { it.toEntity() }
+    val paymentEntities = payload.debtPayments.map { it.toEntity() }
+    database.replaceAllData(attEntities, ovEntities, holEntities, debtEntities, paymentEntities)
   }
 }
+
+private fun DebtRecordEntity.toDomain(): DebtRecord =
+  DebtRecord(
+    id = id,
+    direction = runCatching { DebtDirection.valueOf(direction) }.getOrDefault(DebtDirection.LEND),
+    counterpartyName = counterpartyName,
+    principalAmount = principalAmount,
+    createdDate = createdDate,
+    dueDate = dueDate,
+    reminderEnabled = reminderEnabled,
+    reminderHour = reminderHour,
+    reminderMinute = reminderMinute,
+    reminderDaysBefore = reminderDaysBefore,
+    note = note,
+    isSettledOverride = isSettledOverride,
+    updatedAtMillis = updatedAtMillis,
+  )
+
+private fun DebtRecord.toEntity(): DebtRecordEntity =
+  DebtRecordEntity(
+    id = id,
+    direction = direction.name,
+    counterpartyName = counterpartyName,
+    principalAmount = principalAmount,
+    createdDate = createdDate,
+    dueDate = dueDate,
+    reminderEnabled = reminderEnabled,
+    reminderHour = reminderHour,
+    reminderMinute = reminderMinute,
+    reminderDaysBefore = reminderDaysBefore,
+    note = note,
+    isSettledOverride = isSettledOverride,
+    updatedAtMillis = updatedAtMillis,
+  )
+
+private fun DebtPaymentEntity.toDomain(): DebtPayment =
+  DebtPayment(
+    id = id,
+    debtId = debtId,
+    amount = amount,
+    paidDate = paidDate,
+    note = note,
+    createdAtMillis = createdAtMillis,
+  )
+
+private fun DebtPayment.toEntity(): DebtPaymentEntity =
+  DebtPaymentEntity(
+    id = id,
+    debtId = debtId,
+    amount = amount,
+    paidDate = paidDate,
+    note = note,
+    createdAtMillis = createdAtMillis,
+  )

@@ -44,6 +44,14 @@
             android:exported="false" />
 
         <receiver
+            android:name="com.example.congluong.notifications.DebtReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.example.congluong.notifications.DebtActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name="com.example.congluong.notifications.BootReceiver"
             android:exported="true">
             <intent-filter>

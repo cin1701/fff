@@ -41,10 +41,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.congluong.domain.calendar.HolidayEngine
 import com.example.congluong.domain.calendar.LunarCalendar
+import com.example.congluong.domain.debt.DebtDirection
+import com.example.congluong.domain.debt.DebtRecord
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.HolidayItem
 import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.rust.CalculationBackend
+import com.example.congluong.notifications.DebtReminderScheduler
 import com.example.congluong.notifications.NotificationCheckParser
 import com.example.congluong.notifications.ReminderKind
 import com.example.congluong.notifications.ReminderScheduler
@@ -55,6 +58,9 @@ import com.example.congluong.ui.components.AppTab
 import com.example.congluong.ui.components.FloatingGlassBottomNav
 import com.example.congluong.ui.components.GlassAtmosphereBackground
 import com.example.congluong.ui.components.GlassNavigationRail
+import com.example.congluong.ui.screens.DebtDetailBottomSheet
+import com.example.congluong.ui.screens.DebtFormBottomSheet
+import com.example.congluong.ui.screens.DebtLedgerScreen
 import com.example.congluong.ui.screens.EntryFocusField
 import com.example.congluong.ui.screens.HolidayLookupSheet
 import com.example.congluong.ui.screens.LaborRights2026Sheet
@@ -70,6 +76,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
   private val viewModel: CongLuongViewModel by viewModels()
   private val pendingQuickCheckPayload = mutableStateOf<Pair<String, ReminderKind>?>(null)
+  private val pendingDebtDeepLinkId = mutableStateOf<String?>(null)
+  private val pendingOpenDebtTab = mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -82,6 +90,12 @@ class MainActivity : ComponentActivity() {
           viewModel = viewModel,
           pendingQuickCheckPayload = pendingQuickCheckPayload.value,
           onConsumeQuickCheck = { pendingQuickCheckPayload.value = null },
+          pendingOpenDebtTab = pendingOpenDebtTab.value,
+          pendingDebtDeepLinkId = pendingDebtDeepLinkId.value,
+          onConsumeDebtDeepLink = {
+            pendingOpenDebtTab.value = false
+            pendingDebtDeepLinkId.value = null
+          },
         )
       }
     }
@@ -102,6 +116,11 @@ class MainActivity : ComponentActivity() {
       pendingQuickCheckPayload.value = targetIso to kind
       intent.removeExtra(ReminderScheduler.EXTRA_OPEN_QUICK_CHECK)
     }
+    if (intent?.getBooleanExtra(DebtReminderScheduler.EXTRA_OPEN_DEBT_TAB, false) == true) {
+      pendingOpenDebtTab.value = true
+      pendingDebtDeepLinkId.value = intent.getStringExtra(DebtReminderScheduler.EXTRA_TARGET_DEBT_ID)
+      intent.removeExtra(DebtReminderScheduler.EXTRA_OPEN_DEBT_TAB)
+    }
   }
 }
 
@@ -110,6 +129,9 @@ private fun CongLuongAppRoot(
   viewModel: CongLuongViewModel,
   pendingQuickCheckPayload: Pair<String, ReminderKind>?,
   onConsumeQuickCheck: () -> Unit,
+  pendingOpenDebtTab: Boolean,
+  pendingDebtDeepLinkId: String?,
+  onConsumeDebtDeepLink: () -> Unit,
 ) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -125,6 +147,8 @@ private fun CongLuongAppRoot(
   var quickCheckKindName by rememberSaveable { mutableStateOf(ReminderKind.COMBINED.name) }
   var showHolidayModal by remember { mutableStateOf(false) }
   var showLaborRightsSheet by remember { mutableStateOf(false) }
+  var debtFormTarget by remember { mutableStateOf<Pair<DebtDirection, DebtRecord?>?>(null) }
+  var selectedDebtId by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(pendingQuickCheckPayload) {
     val (iso, kind) = pendingQuickCheckPayload ?: return@LaunchedEffect
@@ -138,6 +162,16 @@ private fun CongLuongAppRoot(
     quickCheckTargetIso = iso
     quickCheckKindName = kind.name
     onConsumeQuickCheck()
+  }
+
+  LaunchedEffect(pendingOpenDebtTab, pendingDebtDeepLinkId) {
+    if (pendingOpenDebtTab) {
+      selectedTab = AppTab.DEBT
+      if (!pendingDebtDeepLinkId.isNullOrBlank()) {
+        selectedDebtId = pendingDebtDeepLinkId
+      }
+      onConsumeDebtDeepLink()
+    }
   }
 
   DisposableEffect(lifecycleOwner) {
@@ -302,6 +336,15 @@ private fun CongLuongAppRoot(
                       bottomContentPadding = bottomReserve,
                     )
 
+                  AppTab.DEBT ->
+                    DebtLedgerScreen(
+                      uiState = uiState,
+                      onAddDebtClick = { direction -> debtFormTarget = direction to null },
+                      onItemClick = { item -> selectedDebtId = item.record.id },
+                      onQuickSettle = viewModel::settleDebtFull,
+                      bottomContentPadding = bottomReserve,
+                    )
+
                   AppTab.SETTINGS ->
                     SettingsScreen(
                       uiState = uiState,
@@ -396,6 +439,47 @@ private fun CongLuongAppRoot(
         uiState = uiState,
         onDismiss = { showLaborRightsSheet = false },
       )
+    }
+
+    selectedDebtId?.let { debtId ->
+      val liveItem = uiState.debtItems.firstOrNull { it.record.id == debtId }
+      if (liveItem != null) {
+        androidx.compose.runtime.key("debt_detail_$debtId") {
+          DebtDetailBottomSheet(
+            item = liveItem,
+            onDismiss = { selectedDebtId = null },
+            onEditClick = {
+              selectedDebtId = null
+              debtFormTarget = liveItem.record.direction to liveItem.record
+            },
+            onAddPayment = viewModel::addDebtPayment,
+            onDeletePayment = viewModel::deleteDebtPayment,
+            onSettleFull = viewModel::settleDebtFull,
+            onReopen = viewModel::reopenDebt,
+            onDeleteDebt = viewModel::deleteDebt,
+          )
+        }
+      }
+    }
+
+    debtFormTarget?.let { (initialDirection, editingRecord) ->
+      val knownNames =
+        remember(uiState.debtItems) {
+          uiState.debtItems
+            .map { it.record.counterpartyName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        }
+      androidx.compose.runtime.key("debt_form_${editingRecord?.id ?: initialDirection.name}") {
+        DebtFormBottomSheet(
+          initialDirection = initialDirection,
+          initialRecord = editingRecord,
+          knownCounterparties = knownNames,
+          onDismiss = { debtFormTarget = null },
+          onSave = viewModel::saveDebt,
+          onDelete = editingRecord?.let { rec -> { viewModel.deleteDebt(rec.id) } },
+        )
+      }
     }
   }
 }

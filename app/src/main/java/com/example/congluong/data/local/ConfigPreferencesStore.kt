@@ -67,6 +67,6 @@ class ConfigPreferencesStore(
   }
 
   companion object {
-    const val CURRENT_SCHEMA_VERSION = 2
+    const val CURRENT_SCHEMA_VERSION = 3
   }
 }

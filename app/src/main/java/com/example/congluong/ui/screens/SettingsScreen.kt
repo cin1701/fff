@@ -2332,6 +2332,7 @@ private fun BackupPreviewDialog(
         Text("• Số ngày chấm công: ${preview.attendanceDaysCount} ngày")
         Text("• Số tháng ghi đè phiếu lương: ${preview.overrideMonthsCount} tháng")
         Text("• Ngày lễ tùy chỉnh: ${preview.holidayOverridesCount} ngày")
+        Text("• Khoản sổ nợ: ${preview.debtRecordsCount} khoản (${preview.debtPaymentsCount} đợt trả)")
         if (preview.migratedFromLegacy) {
           Text(
             "• Đã tự động chuyển đổi từ định dạng dữ liệu cũ.",

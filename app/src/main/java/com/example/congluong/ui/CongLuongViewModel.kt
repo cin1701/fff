@@ -11,6 +11,13 @@ import com.example.congluong.data.local.CongLuongDatabase
 import com.example.congluong.data.repository.CongLuongRepository
 import com.example.congluong.domain.calendar.HolidayEngine
 import com.example.congluong.domain.calendar.LunarCalendar
+import com.example.congluong.domain.debt.DebtCalculator
+import com.example.congluong.domain.debt.DebtDirection
+import com.example.congluong.domain.debt.DebtItemUi
+import com.example.congluong.domain.debt.DebtPayment
+import com.example.congluong.domain.debt.DebtPersonGroupUi
+import com.example.congluong.domain.debt.DebtRecord
+import com.example.congluong.domain.debt.DebtSummary
 import com.example.congluong.domain.model.DateKey
 import com.example.congluong.domain.model.DayRecord
 import com.example.congluong.domain.model.GeneralConfig
@@ -28,6 +35,7 @@ import com.example.congluong.domain.payroll.Formatters
 import com.example.congluong.domain.payroll.PayrollEngine
 import com.example.congluong.domain.payroll.StatsEngine
 import com.example.congluong.domain.rust.CalculationBackend
+import com.example.congluong.notifications.DebtReminderScheduler
 import com.example.congluong.notifications.ReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -101,6 +109,9 @@ data class CongLuongUiState(
     ),
   val pendingScrollDateIso: String? = null,
   val backupPreview: BackupPreview? = null,
+  val debtItems: List<DebtItemUi> = emptyList(),
+  val debtPersonGroups: List<DebtPersonGroupUi> = emptyList(),
+  val debtSummary: DebtSummary = DebtSummary(),
 )
 
 class CongLuongViewModel(application: Application) : AndroidViewModel(application) {
@@ -140,6 +151,8 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
       repository.holidayOverridesList,
       pendingScrollDateFlow,
       backupPreviewFlow,
+      repository.debtsList,
+      repository.debtPaymentsList,
     ) { values ->
       val month = values[0] as MonthKey
       val general = values[1] as GeneralConfig
@@ -152,6 +165,10 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
       val holidayOverrides = values[5] as List<HolidayOverride>
       val scrollTarget = values[6] as String?
       val preview = values[7] as BackupPreview?
+      @Suppress("UNCHECKED_CAST")
+      val debts = values[8] as List<DebtRecord>
+      @Suppress("UNCHECKED_CAST")
+      val debtPayments = values[9] as List<DebtPayment>
 
       val today = DateKey.today()
       val cycleDates = Formatters.getDatesForCycle(month, general.cycleStartDay)
@@ -252,6 +269,10 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
           salaryConfig = salary,
         )
 
+      val debtItems = DebtCalculator.buildDebtItems(debts, debtPayments, today)
+      val debtPersonGroups = DebtCalculator.groupByPerson(debtItems)
+      val debtSummary = DebtCalculator.computeSummary(debtItems, today)
+
       CongLuongUiState(
         selectedMonth = month,
         generalConfig = general,
@@ -265,6 +286,9 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
         stats = stats,
         pendingScrollDateIso = scrollTarget,
         backupPreview = preview,
+        debtItems = debtItems,
+        debtPersonGroups = debtPersonGroups,
+        debtSummary = debtSummary,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -432,6 +456,91 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
     backupPreviewFlow.value = null
   }
 
+  fun saveDebt(record: DebtRecord) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          repository.saveDebt(record)
+          DebtReminderScheduler.rescheduleAll(getApplication())
+        }
+        val verb = if (record.direction == DebtDirection.LEND) "cho vay" else "đi vay"
+        _toastMessages.tryEmit("Đã lưu khoản $verb của ${record.counterpartyName.trim()}")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể lưu khoản nợ: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
+  fun deleteDebt(debtId: String) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          DebtReminderScheduler.cancelDebt(getApplication(), debtId)
+          repository.deleteDebt(debtId)
+        }
+        _toastMessages.tryEmit("Đã xóa khoản ghi nợ")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể xóa khoản nợ: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
+  fun addDebtPayment(payment: DebtPayment) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          repository.addDebtPayment(payment)
+          DebtReminderScheduler.rescheduleAll(getApplication())
+        }
+        _toastMessages.tryEmit("Đã ghi nhận ${Formatters.formatVnd(payment.amount)}")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể ghi nhận đợt thanh toán: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
+  fun deleteDebtPayment(paymentId: String, debtId: String) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          repository.deleteDebtPayment(paymentId, debtId)
+          DebtReminderScheduler.rescheduleAll(getApplication())
+        }
+        _toastMessages.tryEmit("Đã xóa đợt thanh toán và hoàn lại dư nợ")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể xóa đợt thanh toán: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
+  fun settleDebtFull(debtId: String) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          repository.settleDebtFull(debtId)
+          DebtReminderScheduler.cancelDebt(getApplication(), debtId)
+        }
+        _toastMessages.tryEmit("Đã đánh dấu tất toán xong")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể tất toán khoản nợ: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
+  fun reopenDebt(debtId: String) {
+    viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          repository.reopenDebt(debtId)
+          DebtReminderScheduler.rescheduleAll(getApplication())
+        }
+        _toastMessages.tryEmit("Đã mở lại khoản ghi nợ")
+      } catch (e: Exception) {
+        _toastMessages.tryEmit("Không thể mở lại khoản nợ: ${e.message ?: "Lỗi lưu trữ"}")
+      }
+    }
+  }
+
   fun confirmRestoreBackup() {
     val preview = backupPreviewFlow.value ?: return
     viewModelScope.launch {
@@ -441,9 +550,14 @@ class CongLuongViewModel(application: Application) : AndroidViewModel(applicatio
         context = getApplication(),
         config = preview.payload.generalConfig,
       )
+      withContext(Dispatchers.IO) {
+        DebtReminderScheduler.rescheduleAll(getApplication())
+      }
       backupPreviewFlow.value = null
+      val debtNote =
+        if (preview.debtRecordsCount > 0) " và ${preview.debtRecordsCount} khoản sổ nợ" else ""
       _toastMessages.tryEmit(
-        "Đã khôi phục ${preview.attendanceDaysCount} ngày công" +
+        "Đã khôi phục ${preview.attendanceDaysCount} ngày công$debtNote" +
           if (preview.migratedFromLegacy) " (đã chuyển đổi dữ liệu cũ)" else ""
       )
     }

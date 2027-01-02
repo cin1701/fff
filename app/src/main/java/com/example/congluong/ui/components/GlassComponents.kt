@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -75,6 +77,7 @@ enum class AppTab(
   TIMESHEET("Bảng công", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_timesheet"),
   PAYSLIP("Phiếu lương", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_payslip"),
   STATS("Thống kê", Icons.Filled.PieChart, Icons.Outlined.PieChart, "nav_stats"),
+  DEBT("Sổ nợ", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_debt"),
   SETTINGS("Cài đặt", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
 
@@ -268,6 +271,8 @@ fun FloatingGlassBottomNav(
           label = {
             Text(
               text = tab.label,
+              fontSize = 11.sp,
+              softWrap = false,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
